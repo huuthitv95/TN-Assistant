@@ -86,8 +86,69 @@ func TestIndependentNewsJobRecoversAndUsesLocalWAVWorker(t *testing.T) {
 
 func TestIndependentNewsIsDisabledUntilAdminEnablesIt(t *testing.T) {
 	s := independentNewsTestServer(t)
-	_, err := s.managedNewsDirective(&Principal{User: Object{"id": ident()}})
+	_, err := s.managedNewsDirective(&Principal{User: Object{"id": ident()}}, Object{"client_capabilities": Object{"player_podcast": true}})
 	if tnAIErrorCode(err) != "MANAGED_NEWS_DISABLED" {
 		t.Fatalf("expected independent runtime gate before premium checks, got %v", err)
+	}
+}
+
+func TestManagedNewsRequiresPodcastClientCapability(t *testing.T) {
+	s := independentNewsTestServer(t)
+	cfg, err := s.runtimeConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.NewsEnabled = true
+	if _, err = s.db.Exec("UPDATE records SET data=? WHERE kind='config' AND id='runtime'", jsonText(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	var uid string
+	if err = s.db.QueryRow("SELECT id FROM users WHERE username='admin'").Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.managedNewsDirective(&Principal{User: Object{"id": uid, "role": "admin"}}, Object{})
+	if tnAIErrorCode(err) != "CLIENT_CAPABILITY_REQUIRED" {
+		t.Fatalf("expected client capability gate, got %v", err)
+	}
+}
+
+func TestManagedNewsSelectsRequestedReadyItem(t *testing.T) {
+	s := independentNewsTestServer(t)
+	cfg, err := s.runtimeConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.NewsEnabled = true
+	if _, err = s.db.Exec("UPDATE records SET data=? WHERE kind='config' AND id='runtime'", jsonText(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	var uid string
+	if err = s.db.QueryRow("SELECT id FROM users WHERE username='admin'").Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	first, second := ident(), ident()
+	for _, item := range []Object{
+		{"id": first, "title": "Tin thứ nhất", "source": "owner", "license": "owner", "published": true, "audio_id": ident()},
+		{"id": second, "title": "Tin thứ hai", "source": "owner", "license": "owner", "published": true, "audio_id": ident()},
+	} {
+		if err = s.put("managed_news", str(item, "id"), "", item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := Object{"managed_news_id": second, "client_capabilities": Object{"player_podcast": true}}
+	out, err := s.managedNewsDirective(&Principal{User: Object{"id": uid, "role": "admin"}}, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directives := out["directives"].([]Object)
+	payload := directives[0]["payload"].(Object)
+	if str(payload, "title") != "Tin thứ hai" || !strings.Contains(str(payload, "link"), second) {
+		t.Fatalf("selected news item was not used: %#v", out)
+	}
+	if _, err = s.managedNewsDirective(&Principal{User: Object{"id": uid, "role": "admin"}}, Object{"managed_news_id": "not-an-id", "client_capabilities": Object{"player_podcast": true}}); tnAIErrorCode(err) != "INVALID_MANAGED_NEWS_ID" {
+		t.Fatalf("invalid selected news id was accepted: %v", err)
+	}
+	if _, err = s.managedNewsDirective(&Principal{User: Object{"id": uid, "role": "admin"}}, Object{"managed_news_id": ident(), "client_capabilities": Object{"player_podcast": true}}); tnAIErrorCode(err) != "NEWS_NOT_FOUND" {
+		t.Fatalf("unknown selected news id was accepted: %v", err)
 	}
 }

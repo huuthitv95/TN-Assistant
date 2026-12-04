@@ -90,6 +90,101 @@ def readiness_passes(status, body):
     return status == 200 and isinstance(body, dict) and body.get('ready') is True and body.get('status') == 'ready'
 
 
+_RTREE_COORDINATE_TOLERANCE = 0.00004
+
+
+def _managed_road_index_is_rtree(connection):
+    definition = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='managed_road_index'"
+    ).fetchone()
+    if not definition or not isinstance(definition[0], str):
+        return False
+    normalized = ' '.join(definition[0].lower().split())
+    if not (normalized.startswith('create virtual table ') and ' using rtree' in normalized):
+        return False
+    shadow_tables = {
+        row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'managed_road_index_%'"
+        )
+    }
+    return {
+        'managed_road_index_node',
+        'managed_road_index_rowid',
+        'managed_road_index_parent',
+    }.issubset(shadow_tables)
+
+
+def _managed_road_index_consistent(connection, tables):
+    required = {'managed_roads', 'managed_road_index'}
+    if not required.issubset(tables):
+        return None
+    if not _managed_road_index_is_rtree(connection):
+        return False
+    roads = connection.execute('SELECT count(*) FROM managed_roads').fetchone()[0]
+    indexed = connection.execute('SELECT count(*) FROM managed_road_index').fetchone()[0]
+    if roads != indexed:
+        return False
+    # SQLite RTree stores coordinates as 32-bit floats and expands bounds
+    # outward to preserve containment. Exact equality would reject a valid
+    # index for ordinary decimal coordinates after a migration backfill.
+    missing_or_mismatched = connection.execute('''
+        SELECT count(*)
+        FROM managed_roads roads
+        LEFT JOIN managed_road_index index_rows ON index_rows.id=roads.rowid
+        WHERE index_rows.id IS NULL
+           OR index_rows.min_lat > roads.latitude
+           OR index_rows.max_lat < roads.latitude
+           OR index_rows.min_lon > roads.longitude
+           OR index_rows.max_lon < roads.longitude
+           OR roads.latitude - index_rows.min_lat > ?
+           OR index_rows.max_lat - roads.latitude > ?
+           OR roads.longitude - index_rows.min_lon > ?
+           OR index_rows.max_lon - roads.longitude > ?
+    ''', (_RTREE_COORDINATE_TOLERANCE,) * 4).fetchone()[0]
+    orphaned = connection.execute('''
+        SELECT count(*)
+        FROM managed_road_index index_rows
+        LEFT JOIN managed_roads roads ON roads.rowid=index_rows.id
+        WHERE roads.rowid IS NULL
+    ''').fetchone()[0]
+    return missing_or_mismatched == 0 and orphaned == 0
+
+
+def database_state_compatible(before, after):
+    """Allow only the one planned v1->v2 migration during candidate startup."""
+    before_history = before.get('migration_history')
+    after_history = after.get('migration_history')
+    if before_history == after_history:
+        if before != after:
+            raise RuntimeError('Database state changed during deployment')
+        return {'applied': False, 'from': before_history, 'to': after_history}
+    if before_history != [1] or after_history != [1, 2]:
+        raise RuntimeError('Unexpected database migration during deployment')
+    if not after.get('managed_road_index_consistent'):
+        raise RuntimeError('Managed-road spatial index is incomplete after migration')
+    before_tables = set(before['table_sha256'])
+    after_tables = set(after['table_sha256'])
+    if not before_tables.issubset(after_tables):
+        raise RuntimeError('Database tables were removed during migration')
+    for table in before_tables & after_tables:
+        if table in {'schema_migrations', 'managed_road_index'}:
+            continue
+        if (before['counts'][table] != after['counts'][table]
+                or before['table_sha256'][table] != after['table_sha256'][table]):
+            raise RuntimeError('Existing application data changed during migration: ' + table)
+    for table in after_tables - before_tables:
+        if not (table == 'managed_road_index' or table.startswith('managed_road_index_')) and after['counts'][table] != 0:
+            raise RuntimeError('Unexpected rows appeared in new migration table: ' + table)
+    before_schema = {row[1]: row for row in before['schema']}
+    after_schema = {row[1]: row for row in after['schema']}
+    for name in before_schema.keys() & after_schema.keys():
+        if name == 'schema_migrations':
+            continue
+        if before_schema[name] != after_schema[name]:
+            raise RuntimeError('Existing database schema changed during migration: ' + name)
+    return {'applied': True, 'from': before_history, 'to': after_history}
+
+
 def process_executable_matches(pid, release):
     """Compare through the process root, since Fly's systemd process runs under /data/rootfs."""
     expected = PurePosixPath(str(release)) / 'tn-assistant'
@@ -123,8 +218,35 @@ def database_state(connection):
     required = {'schema_migrations', 'users', 'devices', 'sessions', 'records', 'payments', 'entitlements'}
     if not required.issubset(tables):
         raise RuntimeError('Existing application database is incomplete')
-    if connection.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() != [(1,)]:
-        raise RuntimeError('This incremental deployment requires the existing version 1 database')
+    migration_history = connection.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall()
+    if migration_history not in ([(1,)], [(1,), (2,)]):
+        raise RuntimeError('This incremental deployment requires a supported contiguous database schema')
+    supported_tables = {
+        'schema_migrations': {'version', 'applied_at'},
+        'users': {'id', 'username', 'name', 'role', 'password_hash', 'device_limit', 'created_at'},
+        'devices': {'id', 'user_id', 'name', 'created_at'},
+        'sessions': {'id', 'user_id', 'device_id', 'access_hash', 'refresh_hash', 'family', 'access_expires', 'refresh_expires', 'revoked'},
+        'settings': {'user_id', 'data'},
+        'records': {'kind', 'id', 'owner', 'data', 'created_at'},
+        'activation_codes': {'code', 'product_id', 'remaining', 'expires_at', 'created_at'},
+        'redemptions': {'code', 'user_id', 'entitlement_id'},
+        'payments': {'id', 'user_id', 'product_id', 'status', 'amount', 'currency', 'duration_days', 'created_at'},
+        'payment_events': {'event_id', 'order_id', 'status', 'created_at'},
+        'entitlements': {'id', 'user_id', 'product_id', 'source', 'starts_at', 'expires_at'},
+        'link_codes': {'code', 'user_id', 'device_id', 'status', 'expires_at', 'linked_user_id', 'source'},
+    }
+    if migration_history == [(1,), (2,)]:
+        supported_tables.update({
+            'speech_provider_checks': {'kind', 'provider', 'last_success_utc'},
+            'deepgram_usage': {'month_utc', 'audio_ms'},
+            'azure_tts_usage': {'month_utc', 'chars'},
+            'managed_roads': {'id', 'kind', 'latitude', 'longitude', 'data'},
+            'managed_road_index': {'id', 'min_lat', 'max_lat', 'min_lon', 'max_lon'},
+        })
+    table_columns = {table: {row[1] for row in connection.execute('PRAGMA table_info("' + table.replace('"', '""') + '")')}
+                     for table in supported_tables}
+    if any(not required.issubset(table_columns.get(table, set())) for table, required in supported_tables.items()):
+        raise RuntimeError('Existing application database has an unsupported schema shape')
     runtime = connection.execute("SELECT data FROM records WHERE kind='config' AND id='runtime'").fetchone()
     if not runtime or json.loads(runtime[0]).get('runtime_mode') != 'independent':
         raise RuntimeError('Independent runtime must already be initialized; deployment will not initialize it')
@@ -140,8 +262,14 @@ def database_state(connection):
             raise RuntimeError('Application table has no columns')
         order = ','.join('"' + column.replace('"', '""') + '"' for column in columns)
         table_hashes[table] = fingerprint('SELECT * FROM ' + quoted + ' ORDER BY ' + order)
+    managed_index_consistent = _managed_road_index_consistent(connection, set(tables))
+    if managed_index_consistent is False:
+        raise RuntimeError('Managed-road spatial index is inconsistent')
     return {'integrity': 'ok', 'counts': counts, 'table_sha256': table_hashes,
+            'schema': schema,
             'schema_sha256': hashlib.sha256(json.dumps(schema, separators=(',', ':')).encode()).hexdigest(),
+            'migration_history': [row[0] for row in migration_history],
+            'managed_road_index_consistent': managed_index_consistent,
             'users_sha256': fingerprint('SELECT * FROM users ORDER BY id'),
             'sessions_sha256': fingerprint('SELECT * FROM sessions ORDER BY id'),
             'configuration_sha256': fingerprint("SELECT * FROM records WHERE kind='config' ORDER BY id")}
@@ -160,6 +288,15 @@ def inspect_database(path, backup=None):
                     raise RuntimeError('Consistent SQLite backup verification failed')
             os.chmod(backup, 0o600)
         return state
+
+
+def executable_rollback_allowed(before, database):
+    """Refuse old-executable rollback when live migration history changed."""
+    try:
+        after = inspect_database(database)
+    except Exception:
+        return False
+    return after.get('migration_history') == before.get('migration_history')
 
 
 def validate_archive(archive):
@@ -216,13 +353,31 @@ def wait_healthy(release, environment):
     raise RuntimeError('Backend failed health, readiness and running-executable checks')
 
 
-def activate(current, previous, candidate, verify, recover, *, service=SERVICE):
-    """Rollback only the executable symlink/service; never restore or write the live database."""
+def activate(current, previous, candidate, verify, recover, *, service=SERVICE,
+             rollback_allowed=None, retain_candidate=None):
+    """Rollback executable only when the live schema still supports the old binary."""
     atomic_switch(current, previous, candidate)
     try:
         remote.run(['systemctl', 'restart', service])
         return verify()
     except BaseException as error:
+        can_rollback = True
+        if rollback_allowed is not None:
+            try:
+                can_rollback = rollback_allowed()
+            except BaseException:
+                can_rollback = False
+        if not can_rollback:
+            try:
+                if retain_candidate is not None:
+                    retain_candidate()
+            except BaseException as recovery_error:
+                raise RuntimeError('Candidate failed after an irreversible database migration; '
+                                   'old executable was not restored and candidate recovery failed ('
+                                   + type(recovery_error).__name__ + ')') from error
+            raise RuntimeError('Candidate failed after an irreversible database migration; '
+                               'old executable was not restored and live DB was not restored ('
+                               + type(error).__name__ + ')') from error
         try:
             atomic_switch(current, candidate, previous)
             remote.run(['systemctl', 'restart', service])
@@ -438,18 +593,32 @@ def deploy(args):
             static_changed = True
             remote.static_install(runtime / 'static')
             static_result = verify_static_install(runtime / 'static')
-            if inspect_database(DB) != before:
-                raise RuntimeError('Database schema/counts/users/sessions/configuration changed; binary rollback required')
+            after = inspect_database(DB)
+            migration = database_state_compatible(before, after)
             if any(remote.sha(path) != fingerprints[name] for name, path in private_inputs.items()):
                 raise RuntimeError('Private configuration changed; binary rollback required')
             published = publish_downloads(stage / 'tn-assistant-preview.apk', DOWNLOADS, args.apk_name, metadata)
-            return {'health': health, 'published_files': published, **static_result}
+            return {'health': health, 'published_files': published, 'migration': migration, **static_result}
 
         def recover_previous():
             restore_static()
             return wait_healthy(previous, environment)
 
-        result = activate(current, previous, release, verify_candidate, recover_previous)
+        def retain_candidate():
+            if not current.is_symlink() or current.resolve(strict=True) != release:
+                raise RuntimeError('Candidate release is no longer selected; refusing candidate recovery')
+            remote.run(['systemctl', 'restart', SERVICE])
+            return wait_healthy(release, environment)
+
+        result = activate(
+            current,
+            previous,
+            release,
+            verify_candidate,
+            recover_previous,
+            rollback_allowed=lambda: executable_rollback_allowed(before, DB),
+            retain_candidate=retain_candidate,
+        )
         stopped = False
     except BaseException as deployment_error:
         # If failure preceded activation, start the unchanged old executable. Never replace DB/configuration.
@@ -465,9 +634,12 @@ def deploy(args):
             raise RuntimeError('Deployment failed and static rollback failed (' + type(rollback_error).__name__ + ')') from deployment_error
         raise
     result.update(metadata)
+    migration = result.get('migration', {'applied': False})
     result.update({'previous_release': previous.name, 'backup': str(backup), 'database_integrity': 'ok',
-                   'data_counts_unchanged': True, 'schema_unchanged': True, 'users_and_sessions_unchanged': True,
-                   'private_configuration_unchanged': True, 'configuration_migration': False,
+                   'data_counts_unchanged': True, 'schema_unchanged': not migration.get('applied', False),
+                   'users_and_sessions_unchanged': True,
+                   'private_configuration_unchanged': True,
+                   'configuration_migration': migration.get('applied', False),
                    'password_reset': False, 'static_replaced': True})
     (stage / 'UI_DEPLOYMENT.json').write_text(json.dumps(result, indent=2) + '\n')
     return result

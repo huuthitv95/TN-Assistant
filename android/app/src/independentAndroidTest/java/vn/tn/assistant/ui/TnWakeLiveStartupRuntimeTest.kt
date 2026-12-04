@@ -76,8 +76,8 @@ class TnWakeLiveStartupRuntimeTest {
             }
             assertTrue("Actual VPS Admin settings must load",loaded)
             instrumentation.runOnMainSync {
-                views(activity.window.decorView).single {it.contentDescription=="TN ơi"}.performClick()
-                views(activity.window.decorView).single {it.contentDescription=="Kích hoạt TN bằng “TN ơi”: Bật"}.performClick()
+                views(activity.window.decorView).single {it.contentDescription=="Xin chào TN"}.performClick()
+                views(activity.window.decorView).single {it.contentDescription=="Kích hoạt TN bằng “Xin chào TN”: Bật"}.performClick()
             }
             val deadline=SystemClock.elapsedRealtime()+60000
             while(!TnWakeService.isReady() && SystemClock.elapsedRealtime()<deadline && TnWakeService.lastError(context)==null) Thread.sleep(100)
@@ -89,7 +89,7 @@ class TnWakeLiveStartupRuntimeTest {
                 val prefs=context.getSharedPreferences("tn-wake-state-test",0)
                 val surface=TnUserSettingsSurface(context,prefs,"wake-state",{},{},{_,_->})
                 surface.account(org.json.JSONObject().put("user",org.json.JSONObject().put("role","admin")))
-                surface.restoreUiState(android.os.Bundle().apply {putString("detail","TN ơi")})
+                surface.restoreUiState(android.os.Bundle().apply {putString("detail","Xin chào TN")})
                 fun views(v:View):List<View> = listOf(v)+if(v is ViewGroup)(0 until v.childCount).flatMap {views(v.getChildAt(it))} else emptyList()
                 assertTrue(views(surface).filterIsInstance<TextView>().any {it.text.toString()==TnWakeService.status(context)})
             }

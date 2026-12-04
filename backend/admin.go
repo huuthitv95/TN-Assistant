@@ -314,6 +314,14 @@ func (s *Server) deleteUser(uid string) error {
 func (s *Server) adminDevices(w http.ResponseWriter, r *http.Request, id string) error {
 	switch r.Method {
 	case "GET":
+		if id != "" {
+			var userID, name, createdAt string
+			if err := s.db.QueryRow("SELECT id,user_id,name,created_at FROM devices WHERE id=?", id).Scan(&id, &userID, &name, &createdAt); err != nil {
+				return err
+			}
+			send(w, 200, Object{"id": id, "user_id": userID, "name": name, "created_at": createdAt, "capabilities": Object{}})
+			return nil
+		}
 		out, e := s.deviceList("")
 		if e != nil {
 			return e
@@ -388,6 +396,17 @@ func (s *Server) adminDevices(w http.ResponseWriter, r *http.Request, id string)
 func (s *Server) adminCodes(w http.ResponseWriter, r *http.Request, id string) error {
 	switch r.Method {
 	case "GET":
+		if id != "" {
+			var code, productID, createdAt string
+			var expiry sql.NullString
+			var uses int
+			if e := s.db.QueryRow("SELECT code,product_id,remaining,expires_at,created_at FROM activation_codes WHERE code=?", id).
+				Scan(&code, &productID, &uses, &expiry, &createdAt); e != nil {
+				return e
+			}
+			send(w, 200, Object{"id": code, "code": code, "product_id": productID, "uses": uses, "expires_at": expiry.String, "created_at": createdAt})
+			return nil
+		}
 		rows, e := s.db.Query("SELECT code,product_id,remaining,expires_at,created_at FROM activation_codes ORDER BY created_at DESC LIMIT 500")
 		if e != nil {
 			return e

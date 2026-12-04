@@ -40,7 +40,9 @@ internal class WakeCommandWindow {
             audio.reset()
             preRoll.forEach { audio.write(it) }
             preRoll.clear(); preRollBytes = 0
-            return null
+            if (!ended) return null
+            phase = Phase.PROCESSING
+            return Utterance(audio.toByteArray(), requiresWake).also { audio.reset() }
         }
         val remaining = MAX_BYTES - audio.size()
         audio.write(bytes, 0, minOf(bytes.size, remaining))
@@ -61,7 +63,7 @@ internal class WakeCommandWindow {
     }
     companion object {
         const val MAX_BYTES = 16000 * 2 * 15
-        const val PRE_ROLL_BYTES = 16000 * 2 * 2
-        private const val MAX_CAPTURE_MS = 13000L // Includes up to two seconds before the detector fires.
+        const val PRE_ROLL_BYTES = 16000 * 2 * 3
+        private const val MAX_CAPTURE_MS = 12000L // Includes up to three seconds before the detector fires.
     }
 }

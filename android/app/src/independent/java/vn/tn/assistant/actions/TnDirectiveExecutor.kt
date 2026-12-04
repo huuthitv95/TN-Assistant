@@ -21,6 +21,8 @@ internal class TnDirectiveExecutor(
     private val phone: ((JSONObject, JSONObject) -> String)? = null,
     private val youtube: ((JSONObject) -> Boolean)? = null,
     private val externalMedia: ((String, JSONObject, JSONObject) -> String)? = null,
+    private val podcast: ((JSONObject, JSONObject) -> String)? = null,
+    private val sideEffectStart: (() -> Unit) -> Boolean = { block -> block(); true },
 ) {
     internal interface Volume {
         fun maximum(): Int
@@ -53,42 +55,90 @@ internal class TnDirectiveExecutor(
                     details.put("reason", "prerequisite_not_met")
                     "cancelled"
                 } else when (type) {
-                    "SpeechSynthesizer" -> success(speech(payload.optString("utter_text")))
+                    "SpeechSynthesizer" -> {
+                        val (started, spoken) = gated { speech(payload.optString("utter_text")) }
+                        if (!started) "cancelled" else success(spoken ?: false)
+                    }
                     "MapDirection" -> {
-                        val started = map(payload.optString("url"))
-                        details.put("intent_started", started)
-                        success(started)
+                        val (started, mapStarted) = gated { map(payload.optString("url")) }
+                        val ok = started && (mapStarted ?: false)
+                        details.put("intent_started", ok)
+                        success(ok)
                     }
                     "OpenApp" -> {
-                        val started = app(payload.optString("package_name"))
-                        details.put("intent_started", started)
-                        success(started)
+                        val (started, appStarted) = gated { app(payload.optString("package_name")) }
+                        val ok = started && (appStarted ?: false)
+                        details.put("intent_started", ok)
+                        success(ok)
                     }
                     "YouTube", "PlayVideoApp" -> {
-                        val started = youtube?.invoke(payload)
-                        if (started == null) {
+                        val adapter = youtube
+                        if (adapter == null) {
                             details.put("reason", "youtube_adapter_unavailable")
                             "unsupported"
                         } else {
-                            details.put("intent_started", started)
-                            success(started)
+                            val (started, result) = gated { adapter.invoke(payload) }
+                            if (!started) "cancelled" else {
+                                details.put("intent_started", result ?: false)
+                                success(result ?: false)
+                            }
                         }
                     }
                     // TN has no music/radio/TV catalogue or provider account. These
                     // directives only open the app the user selected in TN settings.
-                    "PlayMusicApp", "PlayRadioApp", "PlayTVApp" -> externalMedia?.invoke(type, payload, details) ?: run {
-                        details.put("reason", "media_app_adapter_unavailable")
-                        "unsupported"
+                    "PlayMusicApp", "PlayRadioApp", "PlayTVApp" -> {
+                        val adapter = externalMedia
+                        if (adapter == null) {
+                            details.put("reason", "media_app_adapter_unavailable")
+                            "unsupported"
+                        } else {
+                            val (started, result) = gated { adapter.invoke(type, payload, details) }
+                            if (!started) "cancelled" else result ?: "unsupported"
+                        }
                     }
-                    "PlayerVolume" -> changeVolume(payload, details)
-                    "PlayerMP3" -> media?.invoke(payload, details) ?: run {
-                        details.put("reason", "media_adapter_unavailable"); "unsupported"
+                    "PlayerPodcast" -> {
+                        val adapter = podcast
+                        if (adapter == null) {
+                            details.put("reason", "podcast_adapter_unavailable")
+                            "unsupported"
+                        } else {
+                            val (started, result) = gated { adapter.invoke(payload, details) }
+                            if (!started) "cancelled" else result ?: "unsupported"
+                        }
                     }
-                    "PhoneCall" -> phone?.invoke(payload, details) ?: run {
-                        details.put("reason", "call_adapter_unavailable"); "unsupported"
+                    "PlayerVolume" -> {
+                        val (started, result) = gated { changeVolume(payload, details) }
+                        if (!started) "cancelled" else result ?: "failed"
                     }
-                    "Alerts" -> (if (payload.optString("type") == "Reminder") calendar else alarm)?.invoke(payload, details) ?: run {
-                        details.put("reason", "alarm_adapter_unavailable"); "unsupported"
+                    "PlayerMP3" -> {
+                        val adapter = media
+                        if (adapter == null) {
+                            details.put("reason", "media_adapter_unavailable")
+                            "unsupported"
+                        } else {
+                            val (started, result) = gated { adapter.invoke(payload, details) }
+                            if (!started) "cancelled" else result ?: "unsupported"
+                        }
+                    }
+                    "PhoneCall" -> {
+                        val adapter = phone
+                        if (adapter == null) {
+                            details.put("reason", "call_adapter_unavailable")
+                            "unsupported"
+                        } else {
+                            val (started, result) = gated { adapter.invoke(payload, details) }
+                            if (!started) "cancelled" else result ?: "unsupported"
+                        }
+                    }
+                    "Alerts" -> {
+                        val adapter = if (payload.optString("type") == "Reminder") calendar else alarm
+                        if (adapter == null) {
+                            details.put("reason", "alarm_adapter_unavailable")
+                            "unsupported"
+                        } else {
+                            val (started, result) = gated { adapter.invoke(payload, details) }
+                            if (!started) "cancelled" else result ?: "unsupported"
+                        }
                     }
                     "Delay" -> {
                         val raw = if (payload.has("duration")) payload.get("duration") else payload.opt("delay") ?: 0
@@ -126,6 +176,13 @@ internal class TnDirectiveExecutor(
 
     private fun running() = !Thread.currentThread().isInterrupted && active()
     private fun success(value: Boolean) = if (value) "success" else "failed"
+
+    /** Runs [effect] only when the side-effect gate admits it; the callback itself is inside the admitted block. */
+    private inline fun <T> gated(crossinline effect: () -> T): Pair<Boolean, T?> {
+        var result: T? = null
+        val admitted = sideEffectStart { result = effect() }
+        return Pair(admitted, result)
+    }
     private fun prerequisites(required: JSONArray?, outcomes: Set<String>): Boolean = required == null ||
         (0 until required.length()).all { required.opt(it) is String && required.getString(it) in outcomes }
 

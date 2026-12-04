@@ -25,6 +25,7 @@ type privateLocationReply struct {
 	Expires     time.Time
 	Fingerprint string
 	Result      Object
+	FailureCode string
 }
 
 func locationProviderBinding(p Provider) string {
@@ -103,7 +104,7 @@ func (s *Server) assistantLocation(w http.ResponseWriter, r *http.Request, princ
 		}
 	}
 	requestID, actionID, operation := str(m, "request_id"), str(m, "action_id"), str(m, "operation")
-	if !aiIdentifier.MatchString(requestID) || !aiIdentifier.MatchString(actionID) || (operation != "address" && operation != "gg_parser") {
+	if !aiIdentifier.MatchString(requestID) || !legacyActionIdentifier.MatchString(actionID) || (operation != "address" && operation != "gg_parser") {
 		return problem(400, "INVALID_LOCATION_REQUEST", "Valid request_id, action_id and address/gg_parser operation required")
 	}
 	provenance, err := s.assistantCallbackAction(principal, requestID, actionID, "MapDirectionGGParser", "MapDirectionOpenApp", "MapDirection", "CompoundCommand")
@@ -172,14 +173,24 @@ func (s *Server) assistantLocation(w http.ResponseWriter, r *http.Request, princ
 	p.URL = endpoint
 	raw, _, err := providerRequest(ctx, p, "application/x-www-form-urlencoded", []byte(form.Encode()))
 	if err != nil {
+		if persistErr := s.failLocation(key, uid, fingerprint, callbackFailureCode(err), private); persistErr != nil {
+			return persistErr
+		}
 		return err
 	}
 	var response Object
 	if json.Unmarshal(raw, &response) != nil {
-		return problem(502, "PROVIDER_INVALID_RESPONSE", "Location callback is not JSON")
+		failureErr := problem(502, "PROVIDER_INVALID_RESPONSE", "Location callback is not JSON")
+		if persistErr := s.failLocation(key, uid, fingerprint, "PROVIDER_INVALID_RESPONSE", private); persistErr != nil {
+			return persistErr
+		}
+		return failureErr
 	}
 	result, err = normalizeLocationResponse(response, operation)
 	if err != nil {
+		if persistErr := s.failLocation(key, uid, fingerprint, callbackFailureCode(err), private); persistErr != nil {
+			return persistErr
+		}
 		return err
 	}
 	result["request_id"], result["action_id"], result["operation"], result["replayed"] = requestID, actionID, operation, false
@@ -283,6 +294,9 @@ func (s *Server) reserveLocation(key, uid, fingerprint string, private bool) (Ob
 			if value.Fingerprint != fingerprint {
 				return nil, problem(409, "LOCATION_CALLBACK_CONFLICT", "Callback already used with different parser input")
 			}
+			if value.FailureCode != "" {
+				return nil, problem(409, "LOCATION_CALLBACK_FAILED", "Location callback failed after provider dispatch and cannot be retried")
+			}
 			if value.Result != nil {
 				var copy Object
 				json.Unmarshal([]byte(jsonText(value.Result)), &copy)
@@ -296,13 +310,16 @@ func (s *Server) reserveLocation(key, uid, fingerprint string, private bool) (Ob
 		if len(s.privateLocationReplies) >= 400 {
 			return nil, problem(429, "LOCATION_CALLBACK_LIMIT", "Too many private location callbacks")
 		}
-		s.privateLocationReplies[key] = privateLocationReply{time.Now().Add(5 * time.Minute), fingerprint, nil}
+		s.privateLocationReplies[key] = privateLocationReply{Expires: time.Now().Add(5 * time.Minute), Fingerprint: fingerprint}
 		return nil, nil
 	}
 	previous, err := s.record("assistant_location", key)
 	if err == nil {
 		if str(previous, "fingerprint") != fingerprint {
 			return nil, problem(409, "LOCATION_CALLBACK_CONFLICT", "Callback already used with different parser input")
+		}
+		if str(previous, "status") == "failed" {
+			return nil, problem(409, "LOCATION_CALLBACK_FAILED", "Location callback failed after provider dispatch and cannot be retried")
 		}
 		if result, ok := previous["result"].(map[string]any); ok {
 			return result, nil
@@ -323,14 +340,66 @@ func (s *Server) reserveLocation(key, uid, fingerprint string, private bool) (Ob
 	return nil, nil
 }
 
+func callbackFailureCode(err error) string {
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case "PROVIDER_UNAVAILABLE", "PROVIDER_HTTP_ERROR", "PROVIDER_INVALID_RESPONSE":
+			return apiErr.Code
+		}
+	}
+	return "INTERNAL_CALLBACK_FAILURE"
+}
+
+func (s *Server) failLocation(key, uid, fingerprint, failureCode string, private bool) error {
+	if private {
+		s.locationMu.Lock()
+		defer s.locationMu.Unlock()
+		value, ok := s.privateLocationReplies[key]
+		if !ok || value.Fingerprint != fingerprint || value.Result != nil || value.FailureCode != "" {
+			return errors.New("location callback reservation is no longer pending")
+		}
+		value.FailureCode = failureCode
+		s.privateLocationReplies[key] = value
+		return nil
+	}
+	result, err := s.db.Exec("UPDATE records SET data=? WHERE kind='assistant_location' AND id=? AND owner=? AND json_extract(data,'$.fingerprint')=? AND json_extract(data,'$.result') IS NULL AND json_extract(data,'$.status') IS NULL", jsonText(Object{"fingerprint": fingerprint, "status": "failed", "failure_code": failureCode}), key, uid, fingerprint)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return errors.New("location callback reservation is no longer pending")
+	}
+	return nil
+}
+
 func (s *Server) completeLocation(key, uid, fingerprint string, result Object, private bool) error {
 	if private {
 		s.locationMu.Lock()
 		defer s.locationMu.Unlock()
-		s.privateLocationReplies[key] = privateLocationReply{time.Now().Add(5 * time.Minute), fingerprint, result}
+		value, ok := s.privateLocationReplies[key]
+		if !ok || value.Fingerprint != fingerprint || value.Result != nil || value.FailureCode != "" {
+			return errors.New("location callback reservation is no longer pending")
+		}
+		s.privateLocationReplies[key] = privateLocationReply{Expires: time.Now().Add(5 * time.Minute), Fingerprint: fingerprint, Result: result}
 		return nil
 	}
-	return s.put("assistant_location", key, uid, Object{"fingerprint": fingerprint, "result": result})
+	updated, err := s.db.Exec("UPDATE records SET data=? WHERE kind='assistant_location' AND id=? AND owner=? AND json_extract(data,'$.fingerprint')=? AND json_extract(data,'$.result') IS NULL AND json_extract(data,'$.status') IS NULL", jsonText(Object{"fingerprint": fingerprint, "result": result}), key, uid, fingerprint)
+	if err != nil {
+		return err
+	}
+	count, err := updated.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return errors.New("location callback reservation is no longer pending")
+	}
+	return nil
 }
 
 type assistantCallbackProvenance struct {

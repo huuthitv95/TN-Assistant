@@ -33,11 +33,13 @@ class TnVpsAuthenticatedUiTest {
         val credential = if (credentialFile.isFile) JSONObject(credentialFile.readText()).also {
             assertTrue("Remove the one-use credential file before accessing the network", credentialFile.delete())
         } else null
+        val localWakeLogin = InstrumentationRegistry.getArguments().getString("tnLocalWakeLogin") == "true"
+        val expectedBase = if (localWakeLogin) "http://127.0.0.1:8088" else "https://assistant.tnfastvn.com"
+        assertEquals(expectedBase, BuildConfig.API_BASE_URL)
         val initiallyEnabled = TnFloatingControlService.isEnabled(context)
-        val notificationAccess = TnNotificationAccessTestScope(context, true)
-        val overlayAppOp = TnOverlayAppOpTestScope(context, "allow")
+        val notificationAccess = if (localWakeLogin) null else TnNotificationAccessTestScope(context, true)
+        val overlayAppOp = if (localWakeLogin) null else TnOverlayAppOpTestScope(context, "allow")
         try {
-        assertEquals("https://assistant.tnfastvn.com", BuildConfig.API_BASE_URL)
         if (credential != null) {
             // Explicitly seeded credentials request a fresh login, independent of a cached service session.
             vn.tn.assistant.auth.TnSessionStore.get(context).clear()
@@ -82,6 +84,10 @@ class TnVpsAuthenticatedUiTest {
         if (expectAdminPremium) onMain {
             assertNotNull("The real VPS Admin must have Premium without purchasing a product", find(activity) { it.contentDescription == "Premium" })
             assertNull("The real VPS Admin must not be labelled Basic", find(activity) { it.contentDescription == "Basic" })
+        }
+        if (localWakeLogin) {
+            assertNotNull("Local test admin must have Premium", find(activity) { it.contentDescription == "Premium" })
+            return
         }
         onMain {
             val decor = activity.window.decorView
@@ -167,10 +173,10 @@ class TnVpsAuthenticatedUiTest {
         }
         } finally {
             try {
-                if (!initiallyEnabled) TnFloatingControlService.disable(context)
+                if (!localWakeLogin && !initiallyEnabled) TnFloatingControlService.disable(context)
             } finally {
-                overlayAppOp.close()
-                notificationAccess.close()
+                overlayAppOp?.close()
+                notificationAccess?.close()
             }
         }
     }

@@ -66,6 +66,7 @@ import vn.tn.assistant.audio.TnRecordingSessionGate
 import vn.tn.assistant.audio.TnWakeService
 import vn.tn.assistant.audio.TnWakeUi
 import vn.tn.assistant.auth.TnSessionStore
+import vn.tn.assistant.auth.TnActivationCodePolicy
 import vn.tn.assistant.boot.TnBootWelcomeReceiver
 import vn.tn.assistant.boot.TnBootWelcomePolicy
 import vn.tn.assistant.api.TnSpeechStreamFallback
@@ -106,6 +107,7 @@ class MainActivity : Activity() {
         .writeTimeout(15, TimeUnit.SECONDS)
         .callTimeout(50, TimeUnit.SECONDS)
         .build()
+    private val voiceBackend by lazy { TnVoiceBackendClient(this) }
     private val worker = Executors.newSingleThreadExecutor()
     private val welcomeWorker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -1462,7 +1464,7 @@ class MainActivity : Activity() {
                         if (userSettings === settings) {
                             settings?.saving(false)
                             settings?.refresh()
-                            settings?.loadError(error.message ?: "Không lưu được cài đặt “TN ơi”.")
+                            settings?.loadError(error.message ?: "Không lưu được cài đặt “Xin chào TN”.")
                         }
                     }
                 }
@@ -1511,7 +1513,7 @@ class MainActivity : Activity() {
                     method = "PUT",
                 )
                 if (!values.optBoolean("wake_word_enabled")) {
-                    throw IOException("Tài khoản chưa bật được quyền nghe “TN ơi”.")
+                    throw IOException("Tài khoản chưa bật được quyền nghe “Xin chào TN”.")
                 }
                 main.post {
                     if (isFinishing || isDestroyed ||
@@ -1586,7 +1588,7 @@ class MainActivity : Activity() {
                     if (userSettings === settings) {
                         settings?.saving(false)
                         settings?.refresh()
-                        settings?.loadError(error.message ?: "Không lưu được cài đặt “TN ơi”.")
+                        settings?.loadError(error.message ?: "Không lưu được cài đặt “Xin chào TN”.")
                     }
                 }
             }
@@ -1623,7 +1625,14 @@ class MainActivity : Activity() {
             "guide" -> renderGuide()
             "support-email" -> runCatching { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:support@tnfastvn.com"))) }
             "wake" -> setWakeEnabled(!TnWakeService.consented(this))
+            "news" -> loadUserPage(key)
+            "activation-code" -> showActivationCodeDialog()
             "devices", "history", "premium", "diagnostics", "support" -> loadUserPage(key)
+            else -> if (key.startsWith("play-news:")) {
+                val newsID = key.substringAfter(':').trim()
+                if (newsID.isBlank()) status("Bản tin TN không hợp lệ.")
+                else sendCommand("đọc bản tin TN", newsID)
+            }
         }
     }
 
@@ -1640,6 +1649,60 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
     }
 
+    private fun showActivationCodeDialog() {
+        if (!sessionStore.hasSession() || isFinishing || isDestroyed) return
+        val input = EditText(this).apply {
+            hint = "Mã kích hoạt"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setSingleLine(true)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Nhập mã kích hoạt")
+            .setMessage("Mã kích hoạt được cấp bởi quản trị viên TN. Không nhập khóa của ứng dụng khác.")
+            .setView(input)
+            .setNegativeButton("HỦY", null)
+            .setPositiveButton("KÍCH HOẠT", null)
+            .create()
+        dialog.setOnShowListener {
+            val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            var busy = false
+            button.setOnClickListener {
+                if (busy) return@setOnClickListener
+                val code = TnActivationCodePolicy.normalize(input.text.toString())
+                if (code == null) {
+                    input.error = "Nhập mã kích hoạt hợp lệ."
+                    return@setOnClickListener
+                }
+                val owner = sessionStore.actionGeneration()
+                busy = true
+                button.isEnabled = false
+                worker.execute {
+                    val result = runCatching { api("/v1/activation/redeem", JSONObject().put("code", code)) }
+                    main.post {
+                        if (isFinishing || isDestroyed || !sessionStore.ownsActions(owner)) return@post
+                        busy = false
+                        button.isEnabled = true
+                        result.onSuccess {
+                            dialog.dismiss()
+                            status("Đã kích hoạt gói Premium TN. Mở lại Thông tin tài khoản để cập nhật.")
+                            worker.execute {
+                                val account = runCatching { api("/v1/me", null) }.getOrNull()
+                                if (account != null && sessionStore.ownsActions(owner)) {
+                                    val generation = vn.tn.assistant.ui.TnFloatingAccountPlan.generation()
+                                    vn.tn.assistant.ui.TnFloatingAccountPlan.update(this, account, generation)
+                                }
+                            }
+                        }.onFailure { error ->
+                            input.error = error.message ?: "Không kích hoạt được mã."
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun loadUserPage(key: String) {
         val surface = userSettings ?: return
         val owner = sessionStore.actionGeneration()
@@ -1648,6 +1711,7 @@ class MainActivity : Activity() {
             "devices" -> "/v1/devices"
             "history" -> "/v1/history"
             "premium" -> "/v1/products"
+            "news" -> "/v1/news/managed"
             "diagnostics" -> "/v1/health"
             else -> "/v1/config"
         }
@@ -1827,7 +1891,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun sendCommand(text: String) {
+    private fun sendCommand(text: String, managedNewsID: String? = null) {
         val command = text.trim()
         if (command.isBlank()) {
             status("Nhập hoặc đọc một lệnh trước.")
@@ -1863,6 +1927,7 @@ class MainActivity : Activity() {
                     if (location == null) throw IOException("Chưa có vị trí gần đây. Bật quyền vị trí và thử lại ngoài trời.")
                     payload.put("lat", location.latitude).put("lon", location.longitude)
                 }
+                if (!managedNewsID.isNullOrBlank()) payload.put("managed_news_id", managedNewsID)
                 val response = api("/v1/assistant/text", payload, token)
                 if (!active()) return@execute
                 handleAssistantResponse(response, token, owner, active)
@@ -1879,7 +1944,7 @@ class MainActivity : Activity() {
             return
         }
         val needsConfirmation = response.optBoolean("confirmation_required")
-        if (needsConfirmation && !vn.tn.assistant.actions.TnActionConfirmation.shared.offer(response, owner, active))
+        if (needsConfirmation && !vn.tn.assistant.actions.TnActionConfirmation.shared.offer(response, owner, active = active))
             throw IOException("Chưa nhận được thông tin xác nhận hợp lệ. Vui lòng gửi lại yêu cầu.")
         val executable = if (needsConfirmation) vn.tn.assistant.actions.TnActionConfirmation.speechOnly(response) else response
         main.post { if (active()) status(response.optString("utterance", "TN đã nhận lệnh.")) }
@@ -1977,6 +2042,14 @@ class MainActivity : Activity() {
                 authorize = { requestCallAccess(active) },
                 authorizeContacts = { requestContactsAccess(active) },
                 chooseContact = { chooseContactNumber(it, active) })::execute,
+            podcast = { payload, details ->
+                vn.tn.assistant.actions.TnManagedPodcastPlayer(
+                    this,
+                    voiceBackend,
+                    advancedPlayback = { preferences.getString("playback_mode", "default") == "advanced" },
+                    pauseOutput = { TnWakeService.pauseForOutput() },
+                ).execute(payload, details, active)
+            },
             receipt = { id, result, details ->
                 api("/v1/device/actions/results", JSONObject().put("request_id", requestId)
                     .put("action_id", id).put("result", result).put("details", details), token)
@@ -2078,12 +2151,12 @@ class MainActivity : Activity() {
 
     private fun playSpeech(text: String, token: String, active: () -> Boolean): Boolean {
         if (text.isBlank() || !active()) return false
-        val response = api("/v1/tts", JSONObject().put("text", text), token)
-        if (!active()) return false
-        val file = apiAudio(response.optString("url"), token)
-        val player = MediaPlayer()
-        val completed = CountDownLatch(1)
+        // Stop/hold wake capture before any TTS network operation. Otherwise a
+        // delayed response leaves the wake recorder able to admit another turn.
         val wakePause = TnWakeService.pauseForOutput()
+        var file: File? = null
+        var player: MediaPlayer? = null
+        val completed = CountDownLatch(1)
         val terminated = AtomicBoolean(false)
         var success = false
         val focus = TnSpeechAudioFocus(this, preferences.getString("playback_mode", "default") == "advanced") {
@@ -2091,15 +2164,20 @@ class MainActivity : Activity() {
             completed.countDown()
         }
         try {
+            val response = api("/v1/tts", JSONObject().put("text", text), token)
+            if (!active()) return false
+            file = apiAudio(response.optString("url"), token)
+            val mediaPlayer = MediaPlayer()
+            player = mediaPlayer
             if (!active() || !focus.request()) return false
-            player.setAudioAttributes(TnSpeechAudioFocus.audioAttributes())
-            player.setDataSource(file.absolutePath)
-            player.prepare()
-            player.setOnCompletionListener { success = !terminated.get(); completed.countDown() }
-            player.setOnErrorListener { _, _, _ -> completed.countDown(); true }
+            mediaPlayer.setAudioAttributes(TnSpeechAudioFocus.audioAttributes())
+            mediaPlayer.setDataSource(file!!.absolutePath)
+            mediaPlayer.prepare()
+            mediaPlayer.setOnCompletionListener { success = !terminated.get(); completed.countDown() }
+            mediaPlayer.setOnErrorListener { _, _, _ -> completed.countDown(); true }
             main.post {
-                synchronized(player) {
-                    if (active() && !terminated.get()) try { player.start() } catch (_: Exception) { completed.countDown() }
+                synchronized(mediaPlayer) {
+                    if (active() && !terminated.get()) try { mediaPlayer.start() } catch (_: Exception) { completed.countDown() }
                 }
             }
             val deadline = SystemClock.elapsedRealtime() + 35000
@@ -2107,10 +2185,10 @@ class MainActivity : Activity() {
             return active() && success && !terminated.get()
         } finally {
             terminated.set(true)
-            synchronized(player) { try { player.release() } catch (_: Exception) { } }
+            player?.let { synchronized(it) { try { it.release() } catch (_: Exception) { } } }
             focus.close()
             wakePause.close()
-            file.delete()
+            file?.delete()
         }
     }
 
@@ -2349,7 +2427,7 @@ class MainActivity : Activity() {
                     sessionStore.ownsActions(pending.owner)
                 ) {
                     userSettings?.refresh()
-                    userSettings?.loadError("Bạn chưa cấp quyền micro/thông báo; nghe “TN ơi” vẫn tắt.")
+                    userSettings?.loadError("Bạn chưa cấp quyền micro/thông báo; nghe “Xin chào TN” vẫn tắt.")
                 }
             }
             REQUEST_SETUP_AUDIO -> if (setupStep == 1) {

@@ -157,15 +157,29 @@ func (s *Server) Handler() http.Handler {
 			dir = "static"
 		}
 		clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-		path := filepath.Join(dir, clean)
-		if _, e := os.Stat(path); e != nil || clean == "." {
-			path = filepath.Join(dir, "index.html")
+		if !filepath.IsLocal(clean) {
+			http.Error(w, "invalid URL path", http.StatusBadRequest)
+			return
 		}
-		if _, e := os.Stat(path); e != nil {
+
+		root, e := os.OpenRoot(dir)
+		if e != nil {
 			send(w, 200, Object{"service": "TN Assistant backend", "dashboard": "Build admin and set TN_STATIC_DIR", "health": "/v1/health"})
 			return
 		}
-		http.ServeFile(w, r, path)
+		defer root.Close()
+
+		name := filepath.ToSlash(clean)
+		if clean == "." {
+			name = "index.html"
+		} else if _, e = root.Stat(name); e != nil {
+			name = "index.html"
+		}
+		if _, e = root.Stat(name); e != nil {
+			send(w, 200, Object{"service": "TN Assistant backend", "dashboard": "Build admin and set TN_STATIC_DIR", "health": "/v1/health"})
+			return
+		}
+		http.ServeFileFS(w, r, root.FS(), name)
 	})
 }
 func (s *Server) auth(w http.ResponseWriter, r *http.Request) error {
@@ -634,14 +648,24 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p *Principal) error
 		if e != nil {
 			return e
 		}
-		if str(m, "plate") == "" {
-			return problem(400, "INVALID_PLATE", "plate required")
+		plate := strings.TrimSpace(str(m, "plate"))
+		if !trafficRegistration.MatchString(plate) {
+			return problem(400, "INVALID_PLATE", "plate must contain 3..24 letters, digits, spaces, dots, or hyphens")
 		}
-		out, e := s.providerJSON(r.Context(), "traffic", m)
+		for key := range m {
+			if key != "plate" {
+				return problem(400, "INVALID_TRAFFIC_REQUEST", "Only plate is accepted")
+			}
+		}
+		out, e := s.providerJSON(r.Context(), "traffic", Object{"plate": plate})
 		if e != nil {
 			return e
 		}
-		send(w, 200, out)
+		projected, e := normalizeTrafficCheckResponse(out)
+		if e != nil {
+			return e
+		}
+		send(w, 200, projected)
 	case path == "/v1/diagnostics" && (method == "GET" || method == "POST"):
 		if method == "POST" {
 			m, e := body(r)

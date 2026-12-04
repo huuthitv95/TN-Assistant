@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func normalizeTNCommand(value string) string {
@@ -53,7 +55,50 @@ func tnSpeechReply(text string, directive Object) Object {
 	return Object{"source": "tn_command_router", "utterance": text, "directives": directives, "provider_latency_ms": 0}
 }
 
-func (s *Server) tnCommandAssistant(text string) (Object, error) {
+func isTNTimeQuery(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	for len(trimmed) > 0 {
+		last, size := utf8.DecodeLastRuneInString(trimmed)
+		if !strings.ContainsRune("?!.,…", last) {
+			break
+		}
+		trimmed = strings.TrimSpace(trimmed[:len(trimmed)-size])
+	}
+	collapsed := strings.Join(strings.Fields(trimmed), " ")
+	if strings.Contains(collapsed, "bảy giờ") {
+		return false
+	}
+	switch strings.Join(strings.Fields(normalizeTNCommand(collapsed)), " ") {
+	case "may gio", "may gio roi", "bay gio may gio", "bay gio la may gio", "bay gio la may gio roi", "bay gio may gio roi", "bay gio may gio vay", "bay gio la may gio vay", "hien tai la may gio", "hien tai may gio", "cho toi biet bay gio la may gio", "cho toi biet bay gio may gio", "may gio vay", "cho toi biet may gio", "may gio hien tai":
+		return true
+	default:
+		return false
+	}
+}
+
+func spokenTNTime(clock time.Time) string {
+	hour := clock.Hour()
+	period := "đêm"
+	switch {
+	case hour >= 5 && hour < 11:
+		period = "sáng"
+	case hour >= 11 && hour < 13:
+		period = "trưa"
+	case hour >= 13 && hour < 18:
+		period = "chiều"
+	case hour >= 18 && hour < 22:
+		period = "tối"
+	}
+	displayHour := (hour+11)%12 + 1
+	answer := fmt.Sprintf("Bây giờ là %d giờ", displayHour)
+	if clock.Minute() > 0 {
+		answer += fmt.Sprintf(" %d phút", clock.Minute())
+	}
+	return answer + " " + period
+}
+
+func (s *Server) tnCommandAssistant(input Object) (Object, error) {
+	text := str(input, "text")
 	if len([]rune(strings.TrimSpace(text))) == 0 || len([]rune(text)) > 1000 {
 		return nil, problem(400, "INVALID_COMMAND", "Command text must contain 1..1000 characters")
 	}
@@ -61,12 +106,18 @@ func (s *Server) tnCommandAssistant(text string) (Object, error) {
 	if answer, ok := tnCalculatorAnswer(text); ok {
 		return tnSpeechReply(answer, nil), nil
 	}
-	if strings.Contains(normalized, "may gio") || strings.Contains(normalized, "bay gio la may gio") {
-		clock := time.Now().In(time.FixedZone("ICT", 7*60*60))
-		return tnSpeechReply("Bây giờ là "+clock.Format("15 giờ 04"), nil), nil
+	if isTNTimeQuery(text) {
+		clock, err := basicAlertClock(input, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		return tnSpeechReply(spokenTNTime(clock), nil), nil
 	}
 	if strings.Contains(normalized, "hom nay ngay may") || strings.Contains(normalized, "hom nay la ngay may") {
-		clock := time.Now().In(time.FixedZone("ICT", 7*60*60))
+		clock, err := basicAlertClock(input, time.Now())
+		if err != nil {
+			return nil, err
+		}
 		return tnSpeechReply("Hôm nay là ngày "+clock.Format("02 tháng 01 năm 2006"), nil), nil
 	}
 	if query := firstTNCommandRemainder(text, "chỉ đường đến", "chỉ đường tới", "dẫn đường đến", "dẫn đường tới", "tìm đường đến", "tìm đường tới", "đưa tôi đến", "đưa tôi tới", "đi đến"); query != "" {
@@ -93,4 +144,80 @@ func (s *Server) tnCommandAssistant(text string) (Object, error) {
 	// recognize it as unhandled rather than suppressing their configured AI.
 	unknown["source"] = "tn_command_router_fallback"
 	return unknown, nil
+}
+
+// Wake clients speak one acknowledgement before handing a single action to the device.
+func addWakeActionSpeech(out Object) {
+	if out["confirmation_required"] == true {
+		return
+	}
+	var action Object
+	for _, directive := range objectDirectives(out) {
+		if str(directive, "type") == "SpeechSynthesizer" {
+			continue
+		}
+		if action != nil {
+			return
+		}
+		action = directive
+	}
+	if action == nil {
+		return
+	}
+	phrase := wakeActionPhrase(action)
+	if phrase == "" {
+		return
+	}
+	speech := "Vâng, tôi sẽ " + phrase + " ngay."
+	out["utterance"] = speech
+	out["directives"] = []Object{{"type": "SpeechSynthesizer", "payload": Object{"utter_text": speech}}, action}
+}
+
+func wakeActionPhrase(action Object) string {
+	payload, _ := action["payload"].(map[string]any)
+	switch str(action, "type") {
+	case "OpenApp":
+		app := map[string]string{"com.google.android.apps.maps": "bản đồ", "com.google.android.youtube": "YouTube", "com.spotify.music": "Spotify", "com.android.chrome": "Chrome"}[str(payload, "package_name")]
+		if app == "" {
+			app = "ứng dụng"
+		}
+		return "mở " + app + " cho bạn"
+	case "MapDirection":
+		if target := str(payload, "query"); target != "" {
+			return "mở bản đồ đến " + target
+		}
+		return "mở bản đồ cho bạn"
+	case "PlayerVolume":
+		switch str(payload, "command") {
+		case "increase_volume":
+			return "tăng âm lượng"
+		case "decrease_volume":
+			return "giảm âm lượng"
+		case "adjust_volume":
+			return fmt.Sprintf("đặt âm lượng ở mức %d phần trăm", integer(payload, "adjust_percentage", 0))
+		}
+	case "PlayerMP3":
+		return map[string]string{"music_control_next": "chuyển sang bài tiếp theo", "music_control_prev": "quay lại bài trước", "music_control_resume": "phát tiếp nhạc", "music_control_replay": "phát lại bài này", "music_control_stop": "tạm dừng nhạc"}[str(payload, "command")]
+	case "YouTube":
+		if query := str(payload, "query"); query != "" {
+			return "tìm " + query + " trên YouTube"
+		}
+		return "mở YouTube cho bạn"
+	case "PlayMusicApp":
+		return "mở nhạc cho bạn"
+	case "PlayRadioApp":
+		return "mở radio cho bạn"
+	case "PlayTVApp":
+		return "mở truyền hình cho bạn"
+	case "PlayVideoApp":
+		return "mở video cho bạn"
+	case "PhoneCall":
+		if contact := str(payload, "contact_name"); contact != "" {
+			return "mở trình gọi cho " + contact
+		}
+		return "mở trình gọi số " + str(payload, "phone_number")
+	case "Alerts":
+		return map[string]string{"ShowAlarms": "mở danh sách báo thức", "DismissAlarm": "mở đồng hồ để bạn tắt báo thức", "Timer": "mở hẹn giờ", "Alarm": "mở báo thức", "Reminder": "mở nhắc việc"}[str(payload, "type")]
+	}
+	return ""
 }

@@ -30,6 +30,16 @@ func trafficUploadFixture(t *testing.T, s *Server, callback func(http.ResponseWr
 	}
 }
 
+func TestNormalizeTrafficCheckRejectsUnsupportedOnlyRows(t *testing.T) {
+	_, err := normalizeTrafficCheckResponse(Object{"violations": []any{Object{"provider_error": "temporarily unavailable"}}})
+	if err == nil {
+		t.Fatal("unsupported-only traffic row was accepted")
+	}
+	if apiErr, ok := err.(*apiError); !ok || apiErr.Code != "PROVIDER_INVALID_RESPONSE" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestTrafficUploadPinsOriginalPlateAndNeverRepeatsChangedOrCrossAccountRows(t *testing.T) {
 	s := testServer(t)
 	var calls atomic.Int32
@@ -95,6 +105,41 @@ func TestTrafficUploadRejectsMalformedRowsAndCachedOnlyAction(t *testing.T) {
 	}
 }
 
+func TestTrafficDurableFailureIsTerminalAndDoesNotRepeat(t *testing.T) {
+	s := testServer(t)
+	var calls atomic.Int32
+	trafficUploadFixture(t, s, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			send(w, 200, Object{"code": 9})
+			return
+		}
+		send(w, 200, Object{"code": 0})
+	})
+	account := guest(t, s)
+	token := str(account, "access_token")
+	locationTestCommand(t, s, token, "durable traffic", "durable-traffic")
+	input := Object{"request_id": "durable-traffic", "action_id": "violation-action", "violations": []Object{{"offence": "DURABLE_TRAFFIC_RESULT"}}}
+	code, result := call(t, s, "POST", "/v1/assistant/traffic-violations", token, input)
+	requireStatus(t, 502, code, result)
+	if str(result["error"].(map[string]any), "code") != "TRAFFIC_UPLOAD_REJECTED" {
+		t.Fatal(result)
+	}
+	code, result = call(t, s, "POST", "/v1/assistant/traffic-violations", token, input)
+	requireStatus(t, 409, code, result)
+	if str(result["error"].(map[string]any), "code") != "LOCATION_CALLBACK_FAILED" {
+		t.Fatal(result)
+	}
+	input["violations"] = []Object{{"offence": "CHANGED_TRAFFIC_RESULT"}}
+	code, result = call(t, s, "POST", "/v1/assistant/traffic-violations", token, input)
+	requireStatus(t, 409, code, result)
+	if str(result["error"].(map[string]any), "code") != "LOCATION_CALLBACK_CONFLICT" {
+		t.Fatal(result)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("failed traffic upload was repeated %d times", calls.Load())
+	}
+}
+
 func TestTrafficPrivateUploadRetainsNoPlateOrRowsAndFailureIsTerminal(t *testing.T) {
 	s := testServer(t)
 	var calls atomic.Int32
@@ -110,8 +155,14 @@ func TestTrafficPrivateUploadRetainsNoPlateOrRowsAndFailureIsTerminal(t *testing
 	input := Object{"request_id": "private-traffic", "action_id": "violation-action", "violations": []Object{{"offence": "PRIVATE_TRAFFIC_RESULT"}}}
 	code, result = call(t, s, "POST", "/v1/assistant/traffic-violations", token, input)
 	requireStatus(t, 502, code, result)
+	if str(result["error"].(map[string]any), "code") != "TRAFFIC_UPLOAD_REJECTED" {
+		t.Fatal(result)
+	}
 	code, result = call(t, s, "POST", "/v1/assistant/traffic-violations", token, input)
 	requireStatus(t, 409, code, result)
+	if str(result["error"].(map[string]any), "code") != "LOCATION_CALLBACK_FAILED" {
+		t.Fatal(result)
+	}
 	rows, err := s.db.Query("SELECT data FROM records")
 	if err != nil {
 		t.Fatal(err)

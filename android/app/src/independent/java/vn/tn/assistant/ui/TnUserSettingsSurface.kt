@@ -191,7 +191,7 @@ class TnUserSettingsSurface(
         when (state.getString("detail")) {
             "Tiện ích nổi" -> floating()
             "Cảnh báo giao thông" -> traffic()
-            "TN ơi" -> wake()
+            "Xin chào TN" -> wake()
             "Mục đích sử dụng dữ liệu" -> privacy()
             "Tài khoản" -> accountDetails()
             "Thông tin tài khoản" -> planDetails()
@@ -207,7 +207,7 @@ class TnUserSettingsSurface(
             null -> root(selected, false)
             "Tiện ích nổi" -> floating()
             "Cảnh báo giao thông" -> traffic()
-            "TN ơi" -> wake()
+            "Xin chào TN" -> wake()
             "Mục đích sử dụng dữ liệu" -> privacy()
             "Tài khoản" -> accountDetails()
             "Thông tin tài khoản" -> planDetails()
@@ -312,7 +312,7 @@ class TnUserSettingsSurface(
                     floatingPermissionWarning(section, notification, overlay)
                     row(section, "Cảnh báo giao thông", modeLabel(), prefs.getBoolean("floating_enabled", false), rootUtility = true, badge = R.drawable.tn_settings_feature_premium) { traffic() }
                     if (!prefs.getBoolean("floating_enabled", false)) warning(section, "Tính năng chỉ hỗ trợ khi Tiện ích nổi được bật")
-                    row(section, "TN ơi", if (prefs.getBoolean("wake_word_enabled", false)) "Bật" else "Tắt", rootUtility = true, badge = R.drawable.tn_settings_badge_beta) { wake() }
+                    row(section, "Xin chào TN", if (prefs.getBoolean("wake_word_enabled", false)) "Bật" else "Tắt", rootUtility = true, badge = R.drawable.tn_settings_badge_beta) { wake() }
                     toggle(section, "Lời chào khởi động", "welcome_enabled", true)
                     toggle(section, "Nhắc lời chào sau khi khởi động thiết bị", "welcome_after_boot", false)
                 }
@@ -323,6 +323,7 @@ class TnUserSettingsSurface(
                     appRow(section, "Ứng dụng video mặc định", "video_package", videos, "")
                     appRow(section, "Ứng dụng truyền hình mặc định", "tv_package", television, "")
                     appRow(section, "Ứng dụng radio mặc định", "radio_package", radios, "")
+                    row(section, "Tin đọc Premium", "Mở", premium == true, badge = R.drawable.tn_settings_feature_premium) { action("news") }
                 }
                 4 -> {
                     row(section, "Điều khoản sử dụng", "") { action("terms") }
@@ -429,10 +430,22 @@ class TnUserSettingsSurface(
                     }
                 }
             } else {
+                if (key == "premium") {
+                    description(card, "Gói dịch vụ được máy chủ TN xác nhận. Thanh toán thật chưa được tích hợp; bạn có thể nhập mã kích hoạt do quản trị viên cấp.")
+                    row(card, "Nhập mã kích hoạt", "Mở") { action("activation-code") }
+                }
                 val items = response.optJSONArray("items") ?: response.optJSONArray("products") ?: org.json.JSONArray()
                 if (items.length() == 0) description(card, "Chưa có dữ liệu.")
                 for (index in 0 until items.length().coerceAtMost(100)) {
                     val item = items.optJSONObject(index) ?: continue
+                    if (key == "news") {
+                        val title = item.optString("title", "Bản tin TN")
+                        val ready = item.optBoolean("audio_ready", false)
+                        row(card, title, if (ready) "Phát" else "Chưa tạo audio", enabled = ready && premium == true) {
+                            if (ready) action("play-news:${item.optString("id")}")
+                        }
+                        continue
+                    }
                     val name = when (key) { "devices" -> item.optString("name").ifBlank { item.optString("device_name", "Thiết bị TN") }; "history" -> item.optString("text", "Yêu cầu trợ lý"); else -> item.optString("name", "Gói dịch vụ") }
                     val value = when (key) { "devices" -> if (item.optString("id") == deviceId || item.optString("device_id") == deviceId) "Thiết bị này" else "Đã liên kết"; "history" -> item.optString("created_at"); else -> item.optString("description") }
                     row(card, name, value) { }
@@ -518,7 +531,7 @@ class TnUserSettingsSurface(
         description(card, "Nhận cảnh báo khi có biển báo cần chú ý: tốc độ giới hạn, camera giao thông và các biển cấm khác.")
     }
     fun pauseRoadMonitor() { roadDialog?.dismiss();roadDialog=null }
-    private fun wake() = sub("TN ơi") { card ->
+    private fun wake() = sub("Xin chào TN") { card ->
         accountError?.let { description(card, it) }
         val service = vn.tn.assistant.audio.TnWakeService
         val runtimeStatus = service.status(context)
@@ -529,10 +542,10 @@ class TnUserSettingsSurface(
                 "Đã bật trong tài khoản nhưng chưa nghe trên thiết bị. Hãy bật lại để cấp quyền micro."
             } else runtimeStatus
         )
-        if (!wakeWordAvailable) { description(card, "Nhận diện “TN ơi” thuộc quyền Premium. Câu lệnh giọng nói cơ bản vẫn dùng được trong gói Basic."); row(card, "Nâng cấp TN Premium", "") { action("premium") } }
+        if (!wakeWordAvailable) { description(card, "Nhận diện “Xin chào TN” thuộc quyền Premium. Câu lệnh giọng nói cơ bản vẫn dùng được trong gói Basic."); row(card, "Nâng cấp TN Premium", "") { action("premium") } }
         else {
-            toggle(card, "Kích hoạt TN bằng “TN ơi”", "wake_word_enabled", false)
-            description(card, "Khi bật, TN dùng micro để nhận “ti en ơi” hoặc “tê nờ ơi” trên thiết bị. Lượt nói sau khi nhận từ đánh thức được gửi tới máy chủ TN. Có thể tắt nghe nền từ thông báo micro.")
+            toggle(card, "Kích hoạt TN bằng “Xin chào TN”", "wake_word_enabled", false)
+            description(card, "Khi bật, TN dùng micro để nhận “Xin chào Ti En” hoặc “Xin chào Tê Nờ” trên thiết bị. Lượt nói sau khi nhận từ đánh thức được gửi tới máy chủ TN. Có thể tắt nghe nền từ thông báo micro.")
             choice(card, "Ngủ khi không nói tiếp", "conversation_idle_timeout_ms", listOf(5, 10, 15, 30, 60).map { "$it giây" to (it * 1000).toString() }, "10000")
             choice(card, "Im lặng để thực thi câu lệnh", "command_end_silence_ms", listOf("0,5 giây" to "500", "1 giây" to "1000", "1,5 giây" to "1500", "2 giây" to "2000", "3 giây" to "3000"), "1000")
             toggle(card, "Chia sẻ dữ liệu", "wake_word_data_sharing", false)
@@ -768,8 +781,8 @@ class TnUserSettingsSurface(
     companion object {
         private val dataPageTitles = mapOf(
             "devices" to "Thiết bị liên kết", "history" to "Lịch sử hoạt động",
-            "premium" to "Thông tin gói dịch vụ", "diagnostics" to "Kiểm tra hệ thống",
-            "support" to "Hướng dẫn và liên hệ hỗ trợ",
+            "premium" to "Thông tin gói dịch vụ", "news" to "Tin đọc Premium",
+            "diagnostics" to "Kiểm tra hệ thống", "support" to "Hướng dẫn và liên hệ hỗ trợ",
         )
         val maps = listOf("Google Maps" to "com.google.android.apps.maps", "Navitel" to "com.navitel", "VietMap S1" to "com.vietmap.s1OBU", "VietMap S2" to "com.vietmap.S2OBU", "VietMap Live" to "vn.vietmap.live")
         val music = listOf("Chưa chọn" to "", "Spotify" to "com.spotify.music", "YouTube Music" to "com.google.android.apps.youtube.music")

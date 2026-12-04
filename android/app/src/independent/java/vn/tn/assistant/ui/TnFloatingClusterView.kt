@@ -199,10 +199,10 @@ internal class TnFloatingClusterView(context: Context) : FrameLayout(context) {
         val baseWidth = TnFloatingGeometry.dimensions(unit, false, density, accountPlan != null).first
         val baseLeft = (width - baseWidth) / 2
         val micStart = if (suggestionVisible) TnFloatingGeometry.hintHeight(unit) else 0
-        microBounds.set(baseLeft + (margin.toInt() + artInset).roundToInt(),
-            micStart + (margin + slotPadding + artInset).roundToInt(),
-            baseLeft + (margin.toInt() + artInset + artSize).roundToInt(),
-            micStart + (margin + slotPadding + artInset + artSize).roundToInt())
+        val artLeft = baseLeft + (margin.toInt() + artInset).roundToInt()
+        val artTop = micStart + (margin + slotPadding + artInset).roundToInt()
+        val artWidth = artSize.roundToInt()
+        microBounds.set(artLeft, artTop, artLeft + artWidth, artTop + artWidth)
         val remainingInset = unit - artInset - artSize
         microHitBounds.set(baseLeft + margin.toInt(), micStart + (margin + slotPadding).roundToInt(),
             baseLeft + (margin.toInt() + unit - remainingInset / 2f).roundToInt(),

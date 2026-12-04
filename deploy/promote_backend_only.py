@@ -82,12 +82,12 @@ def staging_accepted(stage, binary_sha256, source_sha256):
 
 
 def ensure_same_critical_data(before, after):
-    if before['schema_sha256'] != after['schema_sha256'] or before['configuration_sha256'] != after['configuration_sha256']:
-        raise RuntimeError('Database schema or runtime configuration changed during backend promotion')
+    migration = ui.database_state_compatible(before, after)
     for table in CORE_TABLES:
         if (before['counts'][table] != after['counts'][table]
                 or before['table_sha256'][table] != after['table_sha256'][table]):
             raise RuntimeError('Protected application data changed during backend promotion')
+    return migration
 
 
 def scan_live_secret_values(source, environment):
@@ -225,16 +225,29 @@ def deploy(args):
             health = ui.wait_healthy(release, environment)
             if remote.sha(release / 'tn-assistant') != args.binary_sha256:
                 raise RuntimeError('Running release binary checksum changed')
-            ensure_same_critical_data(before, ui.inspect_database(ui.DB))
+            migration = ensure_same_critical_data(before, ui.inspect_database(ui.DB))
             if any(remote.sha(path) != private_hashes[name] for name, path in private_inputs.items()):
                 raise RuntimeError('Private configuration changed during promotion')
             if ui.static_inventory(ui.WEB, public=True) != static_before:
                 raise RuntimeError('Dashboard changed during backend-only promotion')
             public_postflight()
-            return health
+            return {'health': health, 'migration': migration}
 
-        result = ui.activate(current, previous, release, verify_candidate,
-                             lambda: ui.wait_healthy(previous, environment))
+        def retain_candidate():
+            if not current.is_symlink() or current.resolve(strict=True) != release:
+                raise RuntimeError('Candidate release is no longer selected; refusing candidate recovery')
+            remote.run(['systemctl', 'restart', ui.SERVICE])
+            return ui.wait_healthy(release, environment)
+
+        result = ui.activate(
+            current,
+            previous,
+            release,
+            verify_candidate,
+            lambda: ui.wait_healthy(previous, environment),
+            rollback_allowed=lambda: ui.executable_rollback_allowed(before, ui.DB),
+            retain_candidate=retain_candidate,
+        )
         stopped = False
     except BaseException as deployment_error:
         if stopped and current.is_symlink() and current.resolve(strict=True) == previous:

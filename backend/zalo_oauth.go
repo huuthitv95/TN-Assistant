@@ -45,6 +45,9 @@ func (s *Server) zaloConfig() (Provider, error) {
 		return p, problem(503, "PROVIDER_CONFIG_INVALID", "Configure the registered HTTPS TN callback at /v1/auth/zalo/callback")
 	}
 	app := str(p.Options, "app_id")
+	if strings.TrimSpace(app) == "" {
+		return p, problem(503, "PROVIDER_CONFIG_INVALID", "Zalo application ID must be numeric")
+	}
 	for _, c := range app {
 		if c < '0' || c > '9' {
 			return p, problem(503, "PROVIDER_CONFIG_INVALID", "Zalo application ID must be numeric")
@@ -164,7 +167,7 @@ func (s *Server) zaloAuth(w http.ResponseWriter, r *http.Request) error {
 			s.zaloPending = map[string]*zaloAttempt{}
 		}
 		for key, value := range s.zaloPending {
-			if time.Since(value.Created) > 20*time.Minute {
+			if time.Since(value.Created) >= 10*time.Minute {
 				delete(s.zaloPending, key)
 			}
 		}
@@ -240,7 +243,7 @@ func (s *Server) zaloAuth(w http.ResponseWriter, r *http.Request) error {
 		s.zaloMu.Lock()
 		defer s.zaloMu.Unlock()
 		a := s.zaloPending[state]
-		if a == nil || a.Busy || time.Since(a.Created) > 10*time.Minute || a.Binding != zaloBinding(p) {
+		if a == nil || a.Busy || time.Since(a.Created) >= 10*time.Minute || a.Binding != zaloBinding(p) {
 			return problem(409, "OAUTH_STATE_INVALID", "Sign-in request expired or already used")
 		}
 		if failure := r.URL.Query().Get("error"); failure != "" || r.URL.Query().Get("error_reason") != "" {
@@ -275,7 +278,7 @@ func (s *Server) zaloAuth(w http.ResponseWriter, r *http.Request) error {
 		proof := str(m, "client_proof")
 		s.zaloMu.Lock()
 		a := s.zaloPending[state]
-		if a == nil || a.Busy || time.Since(a.Created) > 10*time.Minute || a.Binding != zaloBinding(p) || a.ProofHash != hash(proof) || str(m, "device_id") != a.Device {
+		if a == nil || a.Busy || time.Since(a.Created) >= 10*time.Minute || a.Binding != zaloBinding(p) || a.ProofHash != hash(proof) || str(m, "device_id") != a.Device {
 			s.zaloMu.Unlock()
 			return problem(409, "OAUTH_STATE_INVALID", "Sign-in request expired, changed or already used")
 		}
@@ -461,6 +464,9 @@ func (s *Server) zaloSession(a zaloAttempt, p Provider, profile Object) (Object,
 		}
 		_, e = tx.Exec("UPDATE devices SET user_id=?,name=? WHERE id=?", uid, a.Name, a.Device)
 	} else {
+		if e = s.checkFleetDeviceLimit(tx); e != nil {
+			return nil, e
+		}
 		_, e = tx.Exec("INSERT INTO devices(id,user_id,name,created_at) VALUES(?,?,?,?)", a.Device, uid, a.Name, now())
 	}
 	if e != nil {

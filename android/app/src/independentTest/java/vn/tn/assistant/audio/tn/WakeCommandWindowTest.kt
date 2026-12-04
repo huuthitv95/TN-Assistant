@@ -15,6 +15,29 @@ class WakeCommandWindowTest {
         assertTrue(result.pcm.size <= WakeCommandWindow.PRE_ROLL_BYTES + 1024)
     }
 
+    @Test fun finalWakeDecisionAndEndpointOnSameFrameRetainThePrefix() {
+        val window = WakeCommandWindow()
+        window.accept(shortArrayOf(1), 1, false, true, false, 0)
+        val captured = requireNotNull(window.accept(shortArrayOf(2), 1, true, false, true, 1000))
+        assertArrayEquals(byteArrayOf(1, 0, 2, 0), captured.pcm)
+        assertTrue(captured.requiresWakePrefix)
+        assertEquals(WakeCommandWindow.Phase.PROCESSING, window.phase)
+    }
+
+    @Test fun endpointWithoutWakeDiscardsPreRollBeforeALaterWake() {
+        val window = WakeCommandWindow()
+        val prefix = shortArrayOf(100, 200)
+        val endpointFrame = shortArrayOf(300, 400)
+        val commandFrame = shortArrayOf(500, 600)
+        window.accept(prefix, prefix.size, false, true, false, 0)
+        assertNull(window.accept(endpointFrame, endpointFrame.size, false, false, true, 32))
+        val captured = requireNotNull(
+            window.accept(commandFrame, commandFrame.size, true, true, true, 64)
+        )
+        assertArrayEquals(byteArrayOf(244.toByte(), 1, 88, 2), captured.pcm)
+        assertTrue(captured.requiresWakePrefix)
+    }
+
     @Test fun sameSentenceCommandIsRetainedAndTurnCanOnlyBeEmittedOnce() {
         val window = WakeCommandWindow()
         val lead = shortArrayOf(1234, -1234)

@@ -18,11 +18,9 @@ func (f originalTTSFixtureTransport) RoundTrip(r *http.Request) (*http.Response,
 	return f(r)
 }
 
-func originalTTSFixtureNetwork(t *testing.T, f originalTTSFixtureTransport) {
+func originalTTSFixtureNetwork(t *testing.T, f originalTTSFixtureTransport) func() {
 	t.Helper()
-	previous := http.DefaultTransport
-	http.DefaultTransport = f
-	t.Cleanup(func() { http.DefaultTransport = previous })
+	return tnSwapDefaultTransport(t, f)
 }
 
 func originalTTSFixtureResponse(status int, mime string, data []byte) *http.Response {
@@ -54,9 +52,9 @@ func originalTTSFixtureMP3() []byte {
 	return append(append([]byte{}, frame...), frame...)
 }
 
-func originalTTSFixtureHLS(t *testing.T, onSynthesis func(*http.Request)) {
+func originalTTSFixtureHLS(t *testing.T, onSynthesis func(*http.Request)) func() {
 	t.Helper()
-	originalTTSFixtureNetwork(t, func(r *http.Request) (*http.Response, error) {
+	return originalTTSFixtureNetwork(t, func(r *http.Request) (*http.Response, error) {
 		switch r.URL.String() {
 		case "https://partner-speech.lab.zalo.ai/tts/stream":
 			if onSynthesis != nil {
@@ -242,10 +240,11 @@ func TestOriginalCloudTTSHealthIsNetworkFreeAndBoundToConfiguration(t *testing.T
 func TestOriginalCloudTTSErrorsAreSanitizedAndInvalidateReadiness(t *testing.T) {
 	s := independentTestServer(t)
 	originalTTSFixtureConfig(t, s)
-	originalTTSFixtureHLS(t, nil)
+	restoreInitial := originalTTSFixtureHLS(t, nil)
 	if _, _, err := s.originalTTSSpeech(context.Background(), "Xin chào TN"); err != nil {
 		t.Fatal(err)
 	}
+	restoreInitial()
 	for _, response := range []struct {
 		status int
 		body   string
@@ -255,7 +254,7 @@ func TestOriginalCloudTTSErrorsAreSanitizedAndInvalidateReadiness(t *testing.T) 
 		{200, `{"error_code":101,"message":"fixture-original-secret"}`},
 		{200, `{"error_code":0,"data":{"url":"https://unrelated.invalid/fixture-original-secret"}}`},
 	} {
-		originalTTSFixtureNetwork(t, func(*http.Request) (*http.Response, error) {
+		restore := originalTTSFixtureNetwork(t, func(*http.Request) (*http.Response, error) {
 			return originalTTSFixtureResponse(response.status, "application/json", []byte(response.body)), nil
 		})
 		if _, _, err := s.originalTTSSpeech(context.Background(), "Xin chào TN"); err == nil {
@@ -263,6 +262,7 @@ func TestOriginalCloudTTSErrorsAreSanitizedAndInvalidateReadiness(t *testing.T) 
 		} else if strings.Contains(err.Error(), "fixture-original-secret") || strings.Contains(err.Error(), "fixture-original-key") {
 			t.Fatal("original provider error exposed secret response content")
 		}
+		restore()
 		if health := s.speechProviderHealth(context.Background(), "tts", defaultRuntimeConfig()); health["healthy"] == true {
 			t.Fatalf("failed original request retained healthy readiness: %#v", health)
 		}
@@ -276,6 +276,9 @@ func TestOriginalCloudTTSHTTPKeepsAudioOnAuthenticatedOrigin(t *testing.T) {
 	owner, other := guest(t, s), guest(t, s)
 	status, response := call(t, s, "POST", "/v1/tts", str(owner, "access_token"), Object{"text": "Xin chào TN"})
 	requireStatus(t, 200, status, response)
+	if strings.Contains(jsonText(response), "provider_raw") || strings.Contains(jsonText(response), "error_code") {
+		t.Fatal("TTS response exposed upstream-only fields")
+	}
 	path := str(response, "url")
 	if !strings.HasPrefix(path, "/v1/tts/audio/") || str(response, "mime_type") != "audio/mpeg" || strings.Contains(jsonText(response), "zalo.ai") {
 		t.Fatalf("TTS response exposed upstream instead of TN audio: %#v", response)
@@ -303,7 +306,7 @@ func TestOriginalCloudTTSDoesNotFollowRedirectOrFetchUnapprovedURLs(t *testing.T
 	s := independentTestServer(t)
 	originalTTSFixtureConfig(t, s)
 	calls := 0
-	originalTTSFixtureNetwork(t, func(r *http.Request) (*http.Response, error) {
+	restore := originalTTSFixtureNetwork(t, func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.String() != "https://partner-speech.lab.zalo.ai/tts/stream" {
 			t.Error("original TTS followed a redirect to an unapproved URL")
@@ -315,6 +318,7 @@ func TestOriginalCloudTTSDoesNotFollowRedirectOrFetchUnapprovedURLs(t *testing.T
 	if _, _, err := s.originalTTSSpeech(context.Background(), "Xin chào TN"); err == nil || calls != 1 {
 		t.Fatalf("redirect was not rejected before another request: calls=%d err=%v", calls, err)
 	}
+	restore()
 	originalTTSFixtureNetwork(t, func(r *http.Request) (*http.Response, error) {
 		if r.URL.String() == "https://partner-speech.lab.zalo.ai/tts/stream" {
 			return originalTTSFixtureResponse(200, "application/json", []byte(`{"error_code":0,"data":{"url":"https://audiostream-ailab.tts.zalo.ai/fixture"}}`)), nil

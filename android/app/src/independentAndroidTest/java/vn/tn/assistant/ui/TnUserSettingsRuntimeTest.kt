@@ -81,7 +81,7 @@ class TnUserSettingsRuntimeTest {
                 measure(surface, 1080, 1731)
                 if (role == "admin") assertFalse("Admin has no purchase prompt", descendants(surface).filterIsInstance<TextView>().any { it.text.toString().contains("Nâng cấp") })
                 surface.back()
-                descendants(surface).first { it.contentDescription == "TN ơi" }.performClick()
+                descendants(surface).first { it.contentDescription == "Xin chào TN" }.performClick()
                 measure(surface, 1080, 1731)
                 assertFalse("Premium wake settings have no upgrade gate", descendants(surface).filterIsInstance<TextView>().any { it.text.toString().contains("Nâng cấp") })
                 surface.account(JSONObject("""{"user":{"name":"TN UI Test","role":"user"},"local_premium":{"enabled":false},"premium_features":{"wake_word":false},"entitlements":[]}"""))

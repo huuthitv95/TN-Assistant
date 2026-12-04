@@ -45,19 +45,40 @@ internal class TnVoiceBackendClient(context: Context) {
             refresh = { failed -> session.refreshAfterUnauthorized(failed, ::refresh) }, onPartial = onPartial)
     }
     fun audio(path: String): Pair<ByteArray, String> {
+        val target = validatedAudioUrl(path, "/v1/tts/audio/")
+        return fetchAudio(target)
+    }
+
+    /** Fetches a published TN-managed news item without accepting arbitrary URLs. */
+    fun managedNewsAudio(path: String): Pair<ByteArray, String> {
+        val target = validatedAudioUrl(path, "/v1/news/managed/")
+        if (!vn.tn.assistant.actions.TnManagedPodcastLink.isValidPath(target.encodedPath)) {
+            throw IOException("TN từ chối địa chỉ bản tin không hợp lệ")
+        }
+        return fetchAudio(target)
+    }
+
+    private fun validatedAudioUrl(path: String, prefix: String): okhttp3.HttpUrl {
         val target = base.resolve(path) ?: throw IOException("Địa chỉ âm thanh không hợp lệ")
-        if (target.scheme != "https" || target.host != base.host || target.port != base.port ||
-            target.username.isNotEmpty() || target.password.isNotEmpty() || !target.encodedPath.startsWith("/v1/tts/audio/")) {
+        val localDebug = base.host == "127.0.0.1" || base.host == "localhost" || base.host == "10.0.2.2"
+        if (target.scheme != base.scheme || (target.scheme != "https" && !localDebug) ||
+            target.host != base.host || target.port != base.port || target.username.isNotEmpty() ||
+            target.password.isNotEmpty() || target.query != null || target.fragment != null ||
+            !target.encodedPath.startsWith(prefix)) {
             throw IOException("TN từ chối âm thanh ngoài dịch vụ")
         }
-        send(target.encodedPath + (target.encodedQuery?.let { "?$it" } ?: ""), "GET", null).use { response ->
+        return target
+    }
+
+    private fun fetchAudio(target: okhttp3.HttpUrl): Pair<ByteArray, String> {
+        send(target.encodedPath, "GET", null).use { response ->
             val body = response.body ?: throw IOException("Âm thanh trống")
             val extension = when (body.contentType()?.let { "${it.type}/${it.subtype}" }) {
                 "audio/mpeg" -> "mp3"
                 "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
                 else -> throw IOException("Định dạng âm thanh chưa được hỗ trợ")
             }
-            val limit = 16 shl 20
+            val limit = 64 shl 20
             if (body.contentLength() > limit) throw IOException("Âm thanh vượt giới hạn")
             val output = ByteArrayOutputStream()
             body.byteStream().use { input ->
@@ -169,7 +190,9 @@ internal class TnAssistantConversation(
         return JSONObject().put("text", text).put("request_id", requestId).put("device_id", deviceId)
             .put("conversation_id", conversation)
             .put("timezone", java.util.TimeZone.getDefault().id)
-            .put("client_capabilities", JSONObject().put("basic_alerts", true))
+            .put("client_capabilities", JSONObject()
+                .put("basic_alerts", true)
+                .put("player_podcast", true))
     }
 
     @Synchronized fun retire(generation: Long) {

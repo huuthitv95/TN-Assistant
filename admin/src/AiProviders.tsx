@@ -1,43 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, Plus, Save, Trash2, PlugZap } from "lucide-react";
+import type {
+  AIProvider,
+  AIProviders,
+  Probe,
+  ProviderState,
+} from "./generated/api";
 import { api, ApiError, dateFormat, message } from "./api";
 import { Busy, Notice, Spinner } from "./ui";
 
-type Provider = {
-  id: string;
-  kind: string;
-  model: string;
+type Provider = AIProvider & {
+  rowKey: string;
   endpoint: string;
-  enabled: boolean;
   priority: number;
   max_requests_per_day: number;
   max_output_tokens: number;
-  api_key?: string;
-  key_configured?: boolean;
-  project_alias?: string;
-  quota_group?: string;
-  free_tier_verified?: boolean;
 };
-type Probe = {
-  status: string;
-  checked_at?: string;
-  latency_ms?: number;
-  code?: string;
-};
-type ProviderState = {
-  quota_group: string;
-  requests_reserved?: number;
-  local_daily_limit?: number;
-  reset_timezone?: string;
-  cooldown_until?: string;
-  probe?: Probe;
-};
-type ProviderResponse = {
-  providers: Provider[];
-  revision?: number;
-  independent?: boolean;
-  states?: Record<string, ProviderState>;
-};
+type ProviderResponse = AIProviders;
 const probeLabel: Record<string, string> = {
   healthy: "Đã kiểm tra tạo văn bản",
   checking: "Đang kiểm tra",
@@ -80,7 +59,17 @@ export function AiProviders({
     )
       .then((r) => {
         if (!controller.signal.aborted) {
-          setRows(r.providers.map((p) => ({ ...p, api_key: "" })));
+          setRows(
+            r.providers.map((p) => ({
+              ...p,
+              endpoint: p.endpoint ?? "",
+              priority: p.priority ?? 0,
+              max_requests_per_day: p.max_requests_per_day ?? 100,
+              max_output_tokens: p.max_output_tokens ?? 1024,
+              rowKey: crypto.randomUUID(),
+              api_key: "",
+            })),
+          );
           setRevision(r.revision ?? 0);
           setIndependent(r.independent ?? false);
           setStates(r.states ?? {});
@@ -119,7 +108,17 @@ export function AiProviders({
         { providers, base_revision: revision },
       );
       if (alive.current) {
-        setRows(result.providers.map((p) => ({ ...p, api_key: "" })));
+        setRows(
+          result.providers.map((p, index) => ({
+            ...p,
+            endpoint: p.endpoint ?? "",
+            priority: p.priority ?? 0,
+            max_requests_per_day: p.max_requests_per_day ?? 100,
+            max_output_tokens: p.max_output_tokens ?? 1024,
+            rowKey: rows[index]?.rowKey ?? crypto.randomUUID(),
+            api_key: "",
+          })),
+        );
         setRevision(result.revision ?? revision);
         setStates(result.states ?? {});
         setConflict(false);
@@ -250,7 +249,7 @@ export function AiProviders({
             </p>
           )}
           {rows.map((p, i) => (
-            <fieldset key={i} disabled={busy} className="provider-card">
+            <fieldset key={p.rowKey} disabled={busy} className="provider-card">
               <legend>
                 {p.kind || "Provider"} · {i + 1}
               </legend>
@@ -466,6 +465,7 @@ export function AiProviders({
                 setRows([
                   ...rows,
                   {
+                    rowKey: crypto.randomUUID(),
                     id: `provider-${Date.now()}`,
                     kind: independent ? "gemini" : "custom",
                     model: independent ? "gemini-3.8-flash" : "",

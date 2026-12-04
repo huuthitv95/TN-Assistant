@@ -12,10 +12,10 @@ internal class TnActionConfirmation(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     internal data class Pending(val owner: Long, val requestId: String, val conversationId: String,
-        val token: String, val summary: String, val deadline: Long, val mode: String = "tools")
+        val token: String, val summary: String, val deadline: Long, val mode: String = "tools", val wakeActionSpeech: Boolean = false)
     private var pending: Pending? = null
 
-    @Synchronized fun offer(response: JSONObject, owner: Long, active: () -> Boolean): Boolean {
+    @Synchronized fun offer(response: JSONObject, owner: Long, wakeActionSpeech: Boolean = false, active: () -> Boolean): Boolean {
         if (!active() || response.optBoolean("replayed") || !response.optBoolean("confirmation_required")) return false
         val request = response.optString("request_id")
         val context = response.optString("conversation_id")
@@ -30,7 +30,7 @@ internal class TnActionConfirmation(
         if (!token.matches(Regex("[a-zA-Z0-9_.-]{1,100}")) || preview.optString("type") !in setOf("PhoneCall", "Alerts") ||
             summary.isBlank() || summary.length > 1500 || expiry !is Number || expiry.toDouble() != expiry.toLong().toDouble() ||
             expiry.toLong() !in 1L..120000L) return false
-        pending = Pending(owner, request, context, token, summary, clock() + expiry.toLong(), mode)
+        pending = Pending(owner, request, context, token, summary, clock() + expiry.toLong(), mode, wakeActionSpeech)
         return true
     }
 
@@ -50,6 +50,7 @@ internal class TnActionConfirmation(
         pending = null // One click, one request. Never auto-retry an ambiguous confirmation.
         return conversation.request("Xác nhận", UUID.randomUUID().toString(), device, value.owner, active)
             .put("mode", value.mode).put("conversation_id", value.conversationId).put("confirmation_token", value.token)
+            .also { if (value.wakeActionSpeech) it.getJSONObject("client_capabilities").put("wake_action_speech", true) }
     }
 
     companion object {

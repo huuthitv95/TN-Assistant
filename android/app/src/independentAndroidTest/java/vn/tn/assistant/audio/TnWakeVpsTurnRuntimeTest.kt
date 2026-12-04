@@ -16,7 +16,7 @@ class TnWakeVpsTurnRuntimeTest {
         assertEquals("true", InstrumentationRegistry.getArguments().getString("tnLiveWake"))
         val client = TnVoiceBackendClient(context)
         try {
-            val audio = File(context.filesDir, "tn-wake-test/00-04.pcm").readBytes()
+            val audio = File(context.filesDir, "tn-wake-xin-chao-v2/p02-r1.pcm").readBytes()
             val transcript = client.pcm(audio).optString("text").trim()
             val result = JSONObject().put("synthetic_input", true).put("real_vps_asr", true).put("transcript", transcript)
             File(context.cacheDir, "tn167-wake-vps-turn.json").writeText(result.toString(2))
