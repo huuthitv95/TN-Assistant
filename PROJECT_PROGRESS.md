@@ -1,0 +1,104 @@
+# TN Assistant — Canonical Project Progress
+
+> Canonical tracker required by `AGENTS.md`. Status is evidence-based; estimates are never inferred from test counts.
+>
+> Baseline reference: `C:\Users\ZGAMESVN\Downloads\Kiki_Auto` (read-only, outside this repository).
+> Baseline inventory/evidence: `Kiki_Auto/work/kiki-overview/`, `PARITY_PLAN.md`, `api/CONTRACT.md`.
+> Scope: Android SDK emulator + local/staging/provider acceptance. Real payment and head-unit/OEM physical acceptance are approved exclusions.
+> Current branch policy: work directly on `main`; no secondary branches/worktrees.
+
+## Status vocabulary
+
+- `NOT_STARTED`: no implementation or acceptance evidence.
+- `IN_PROGRESS`: implementation or acceptance is actively underway.
+- `IMPLEMENTED_UNVERIFIED`: source exists, but required end-to-end evidence is missing.
+- `VERIFIED`: required behavior/UI evidence is recorded and reproducible.
+- `BLOCKED`: an external dependency, provider, reference, device, credential or environment prevents acceptance.
+
+## Progress rules
+
+- Feature parity and UI parity are separate. Only `VERIFIED` items count toward either total.
+- A fixture, unit test, local entitlement, HTTP 200, configuration flag or static inspection alone is not full acceptance.
+- `OUT_OF_SCOPE` items are listed separately and are not silently counted as verified.
+- Every completed implementation plan must update this tracker with evidence and commit information.
+
+## Baseline and integration checklist
+
+| ID | Area | Status | TN implementation/evidence | Acceptance and blocker |
+|---|---|---|---|---|
+| BASE-001 | Kiki component/manifest/API/layout/string inventory | VERIFIED | `Kiki_Auto/work/kiki-overview/components.json`, `API_CATALOG.md`, `ui-layouts.json`, `ui-strings.json`, `PARITY_PLAN.md` | Static baseline recorded; runtime Kiki evidence remains separate. |
+| BASE-002 | Equivalent emulator viewport/density baseline | IMPLEMENTED_UNVERIFIED | `TNParity37Fresh`, `PARITY_PLAN.md` | Expand screenshot/UI-tree matrix across required viewport/orientation states. |
+| BASE-003 | Canonical progress tracker | VERIFIED | `PROJECT_PROGRESS.md` | This tracker is the single canonical progress file. |
+| AUTH-001 | Guest session creation and device ownership | IMPLEMENTED_UNVERIFIED | `backend/http.go`, `backend/independent_auth.go`, `android/.../MainActivity.kt`, `TnVoiceBackendClient.kt` | Fresh-install production onboarding and duplicate-device matrix still need staging/emulator evidence. |
+| AUTH-002 | Register/login and guest upgrade | IMPLEMENTED_UNVERIFIED | `MainActivity.kt`, `backend/independent_auth.go` | Positive/negative/account replacement/process recreation matrix incomplete. |
+| AUTH-003 | Refresh rotation/logout/replay protection | VERIFIED | `TnSessionStore.kt`, backend auth tests, `TnSessionStoreRuntimeTest` | Generation and refresh-family tests pass; broader API 21/22 persistence remains open. |
+| AUTH-004 | Account replacement and stale callback cancellation | IMPLEMENTED_UNVERIFIED | `MainActivity.kt`, `TnVoiceBackendClient.kt` | Settings/address/payment guards exist; global 401/WebSocket/PCM race matrix remains. |
+| CAP-001 | Health/readiness separation | VERIFIED | `backend/http.go`, `independent_runtime.go`, `TnUserSettingsSurface.kt` | Readiness 503 and provider labels covered; production readiness expires and needs live smoke. |
+| CAP-002 | Authenticated capabilities snapshot | IMPLEMENTED_UNVERIFIED | `TnCapabilitySnapshot.kt`, `/v1/capabilities`, Settings diagnostics | Parser/unit/UI wiring exists; full provider/status staging matrix remains. |
+| CAP-003 | Traffic configuration authority | IMPLEMENTED_UNVERIFIED | `backend/http.go`, `TrafficConfig` OpenAPI schema | Independent/managed authority and verified-coverage semantics require hardening. |
+| CAP-004 | Provider configured/verified/stale/blocked vocabulary | IMPLEMENTED_UNVERIFIED | `independent_runtime.go`, `TnReadinessDisplay.kt` | Zalo and external providers need real verification evidence. |
+
+## Feature parity checklist
+
+| ID | Feature | Basic/Premium | Status | Evidence/current owner | Next acceptance |
+|---|---|---|---|---|---|
+| FEAT-001 | Onboarding and permission ordering | Both | IMPLEMENTED_UNVERIFIED | `MainActivity.kt`, `TnOnboardingSurface.kt`, onboarding tests | API 29/37 denial/permanent-denial/revocation/rotation matrix; compare Kiki bounds. |
+| FEAT-002 | TN account/guest/Zalo entry flow | Both | IMPLEMENTED_UNVERIFIED | `MainActivity.kt`, Zalo surfaces, auth backend | Real guest/staging Zalo OAuth and provider gateway acceptance. |
+| FEAT-003 | Account plan/activation/entitlement | Basic/Premium/Admin | IMPLEMENTED_UNVERIFIED | activation policy, account plan UI/tests | Expiry/account switch/feature-grant matrix with staging responses. |
+| FEAT-004 | Premium sandbox order flow | Premium | IMPLEMENTED_UNVERIFIED | `TnPremiumPaymentPolicy.kt`, MainActivity, `/v1/payments` | End-to-end staging order lifecycle; real payment intentionally excluded. |
+| FEAT-005 | Assistant directives and confirmations | Both | IMPLEMENTED_UNVERIFIED | `TnDirectiveExecutor.kt`, action tests | Complete permission/provider/OEM matrix; stale 401/WebSocket/PCM race tests. |
+| FEAT-006 | Weather request and attribution | Both | IMPLEMENTED_UNVERIFIED | weather backend, `TnWeatherRequestPolicy.kt` | Structured current-weather UI and provider/cache error acceptance. |
+| FEAT-007 | Saved addresses/navigation | Premium | IMPLEMENTED_UNVERIFIED | `TnSavedAddress.kt`, Settings UI, address backend | PUT/edit flow, saved-name navigation E2E and expiry/isolation staging tests. |
+| FEAT-008 | Managed news/source directory | Premium | IMPLEMENTED_UNVERIFIED | managed-news backend, Settings, `TnNewsSource.kt` | Admin → TTS job → protected playback completion → receipt E2E. |
+| FEAT-009 | Traffic/driving/map overlay | Premium | IMPLEMENTED_UNVERIFIED | `TnRoadService.kt`, `TnRoadMonitor.kt`, managed roads | Verified coverage/provider policy, speedcam/sign/permission and multi-Android acceptance. |
+| FEAT-010 | MediaSession and external media dispatch | Basic/Premium | IMPLEMENTED_UNVERIFIED | media/action adapters and runtime tests | Real installed media app/provider playback remains unverified. |
+| FEAT-011 | Wake word/background audio | Premium | BLOCKED | `TnWakeService.kt`, acoustic tests, `PARITY_PLAN.md:96-114` | Human multi-speaker cabin corpus and acoustic gate required. |
+| FEAT-012 | Support/help/QR/WebView | Both | IMPLEMENTED_UNVERIFIED | support surfaces and tests, `SUPPORT_CONFIG.md` | Physical QR, email and Facebook channel acceptance remain open. |
+| FEAT-013 | Update/catalog/rollback | Both | IMPLEMENTED_UNVERIFIED | `TnReleaseUpdater.kt`, release tests | Rollback, observation and current catalog publication matrix. |
+
+## UI parity checklist
+
+| ID | Surface/state | Status | Evidence/current owner | Next acceptance |
+|---|---|---|---|---|
+| UI-001 | Onboarding cards/artwork/CTA/dots | IMPLEMENTED_UNVERIFIED | `TnOnboardingSurface.kt`, `TnWelcome*RuntimeTest` | Screenshot/UI-tree comparison against Kiki at equivalent viewports. |
+| UI-002 | Home assistant/listening/suggestions | IMPLEMENTED_UNVERIFIED | `TnAssistantHomeSurface.kt`, home tests | Motion/geometry strict gate and responsive matrix. |
+| UI-003 | Guide | IMPLEMENTED_UNVERIFIED | `TnAssistantGuideSurface.kt`, guide tests | Full viewport/accessibility matrix. |
+| UI-004 | Settings root/sidebar/drawer | IMPLEMENTED_UNVERIFIED | `TnUserSettingsSurface.kt`, drawer tests | Resolve 7-vs-8 group oracle; responsive drawer geometry. |
+| UI-005 | Account/Premium/activation states | IMPLEMENTED_UNVERIFIED | account card, Premium sandbox and activation UI | Basic/Premium/Admin/expired/loading/error screenshot matrix. |
+| UI-006 | Zalo web/QR/recovery | IMPLEMENTED_UNVERIFIED | `TnZalo*Surface.kt`, recovery tests | WebView history Back and real provider states. |
+| UI-007 | Address/news/traffic surfaces | IMPLEMENTED_UNVERIFIED | Settings data pages, road/news surfaces | Visual and interaction matrix at required landscape/portrait sizes. |
+| UI-008 | Support/update/error/retry states | IMPLEMENTED_UNVERIFIED | support/updater surfaces | Settings-owned status and release rollback UI acceptance. |
+
+## Media/wake/road/release gates
+
+| ID | Gate | Status | Evidence/blocker |
+|---|---|---|---|
+| MEDIA-001 | PlayerPodcast protected audio completion and receipt | IMPLEMENTED_UNVERIFIED | Unit/link/executor coverage exists; no full generated protected-audio `MediaPlayer` E2E. |
+| MEDIA-002 | Debug/production audio URL policy | IMPLEMENTED_UNVERIFIED | `TnVoiceBackendClient` and `MainActivity.apiAudio` need one shared policy and positive debug TTS test. |
+| WAKE-001 | Wake acoustic recall/false wake gate | BLOCKED | Synthetic results remain below gate; human cabin corpus unavailable/needs license approval. |
+| WAKE-002 | Wake lifecycle/ownership/cache recovery | IMPLEMENTED_UNVERIFIED | Several API 37 lifecycle/cache tests pass; API 29/37 full permission/process matrix remains. |
+| ROAD-001 | Managed road schema/coverage authority | IMPLEMENTED_UNVERIFIED | Partial/unknown data is disclosed; directed geometry/Admin contract still incomplete. |
+| ROAD-002 | Traffic provider and production enablement | BLOCKED | `driving_enabled=false`; authoritative coverage/provider acceptance unavailable. |
+| REL-001 | Catalog/signature/update | IMPLEMENTED_UNVERIFIED | Static verifier and historical acceptance exist; current main release catalog/rollback observation incomplete. |
+| REL-002 | Rollback/observation | BLOCKED | Requires staged release/monitoring evidence. |
+
+## Approved exclusions
+
+| ID | Exclusion | Status | Rationale |
+|---|---|---|---|
+| EXC-001 | Real payment processing | OUT_OF_SCOPE | User approved SDK emulator + staging scope; sandbox only. |
+| EXC-002 | Physical head-unit/OEM acceptance | OUT_OF_SCOPE | Emulator cannot prove vehicle hardware, steering, Bluetooth or OEM behavior. |
+
+## Current evidence and blockers
+
+- `PARITY_PLAN.md` is historical narrative evidence and must not replace this tracker.
+- Kiki runtime/pixel evidence is incomplete; static clean-room material cannot prove runtime parity.
+- Zalo requires registered provider credentials, HTTPS callback and Vietnam egress/gateway verification.
+- Managed-news requires a full protected-audio completion/receipt test.
+- Wake acoustic gate remains blocked by recall/corpus quality.
+- Traffic coverage/provider authority remains insufficient for production enablement.
+- Full connected Android tests require explicit local fixture/VPS/provider setup; failures from missing prerequisites remain `BLOCKED_ENV` or `BLOCKED_PROVIDER`.
+
+## Current calculation
+
+Until every baseline feature and UI state has a stable inventory denominator and evidence mapping, **verified percentages are intentionally not reported**. Any future percentage must include `VERIFIED / TOTAL` counts for feature and UI checklists separately.
