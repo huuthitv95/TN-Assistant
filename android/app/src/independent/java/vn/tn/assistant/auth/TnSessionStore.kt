@@ -155,7 +155,16 @@ class TnSessionStore private constructor(context: Context) {
                     cipher.init(Cipher.DECRYPT_MODE, legacyKeyPair().private)
                     String(cipher.doFinal(Base64.decode(encoded.removePrefix("rsaoaep1:"), Base64.NO_WRAP)), Charsets.UTF_8)
                 }
-                else -> throw IOException("Phiên TN không hợp lệ")
+                else -> {
+                    // Backward-compatible AES payloads written before the
+                    // algorithm prefix was introduced on API 23+ devices.
+                    if (Build.VERSION.SDK_INT < 23) throw IOException("Phiên TN không tương thích với thiết bị")
+                    val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+                    if (bytes.size < 29) throw IOException("Phiên TN không hợp lệ")
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+                    String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+                }
             }
         } catch (_: Exception) { clear(); null }
     }
