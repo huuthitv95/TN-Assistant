@@ -77,16 +77,24 @@ func (s *Server) assistant(w http.ResponseWriter, r *http.Request, p *Principal)
 	if capabilities, provided := m["client_capabilities"]; provided {
 		fingerprintInput["client_capabilities"] = capabilities
 	}
+	if managedNewsID, provided := m["managed_news_id"]; provided {
+		fingerprintInput["managed_news_id"] = managedNewsID
+	}
 	fingerprint := hash(jsonText(fingerprintInput))
 	previous, e := s.record("assistant_request", key)
 	if e == nil {
 		if str(previous, "fingerprint") != fingerprint {
 			return problem(409, "REQUEST_ID_CONFLICT", "Request id already used for different input")
 		}
-		if result, ok := previous["result"].(map[string]any); ok {
-			result["replayed"] = true
-			send(w, 200, result)
-			return nil
+		if status := str(previous, "status"); status == "complete" {
+			if result, ok := previous["result"].(map[string]any); ok {
+				result["replayed"] = true
+				send(w, 200, result)
+				return nil
+			}
+			// Terminal but without an executable body: fingerprint preserved,
+			// metadata kept, result cleared by a previous failure finalization.
+			return problem(409, "REQUEST_IN_PROGRESS", "Request is pending or interrupted; do not repeat its actions")
 		}
 		return problem(409, "REQUEST_IN_PROGRESS", "Request is pending or interrupted; do not repeat its actions")
 	}
@@ -111,8 +119,12 @@ func (s *Server) assistant(w http.ResponseWriter, r *http.Request, p *Principal)
 	if e != nil {
 		// Keep a terminal reservation after ambiguous upstream failure. A replay
 		// must never run the same possibly actionable request a second time.
-		reservation["status"] = "failed"
-		s.put("assistant_request", key, uid, reservation)
+		// finalization is idempotent: the row stays present with status=failed,
+		// fingerprint and metadata preserved, but it never looks like a
+		// successful replayable result.
+		if finalizationErr := s.failAssistantReservation(key, uid, reservation); finalizationErr != nil {
+			return finalizationErr
+		}
 		return e
 	}
 	out["request_id"] = requestID
@@ -123,9 +135,16 @@ func (s *Server) assistant(w http.ResponseWriter, r *http.Request, p *Principal)
 	if s.independentRuntime() {
 		cfg, err := s.runtimeConfig()
 		if err != nil {
+			if finalizationErr := s.failAssistantReservation(key, uid, reservation); finalizationErr != nil {
+				return finalizationErr
+			}
 			return err
 		}
 		reservation["runtime_generation"] = cfg.Generation
+		capabilities, _ := m["client_capabilities"].(map[string]any)
+		if capabilities["wake_action_speech"] == true {
+			addWakeActionSpeech(out)
+		}
 		issued := []string{}
 		for _, directive := range objectDirectives(out) {
 			actionID := ident()
@@ -154,6 +173,16 @@ func (s *Server) assistant(w http.ResponseWriter, r *http.Request, p *Principal)
 	}
 	reservation["status"] = "complete"
 	if e = s.completeAssistantRequest(key, uid, reservation, out, private, scope+":"+conversation, context); e != nil {
+		// A failed completion must never leave a replayable result or issued
+		// action IDs behind. Remove executable data before finalizing the
+		// tombstone; fingerprint and metadata are preserved so replays see
+		// the same request ID but get a terminal non-executable response.
+		delete(reservation, "result")
+		delete(reservation, "issued_action_ids")
+		if finalizationErr := s.failAssistantReservation(key, uid, reservation); finalizationErr != nil {
+			return finalizationErr
+		}
+
 		return e
 	}
 	private = reservation["private_mode"] == true
@@ -165,6 +194,22 @@ func (s *Server) assistant(w http.ResponseWriter, r *http.Request, p *Principal)
 	s.db.Exec(`UPDATE records SET data=json_remove(data,'$.result') WHERE kind='assistant_request' AND owner=? AND id NOT IN (SELECT id FROM records WHERE kind='assistant_request' AND owner=? ORDER BY created_at DESC LIMIT 200) AND json_extract(data,'$.status')='complete'`, uid, uid)
 
 	send(w, 200, out)
+	return nil
+}
+
+func (s *Server) failAssistantReservation(key, uid string, reservation Object) error {
+	reservation["status"] = "failed"
+	result, err := s.db.Exec("UPDATE records SET data=? WHERE kind='assistant_request' AND id=? AND owner=?", jsonText(reservation), key, uid)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return problem(409, "REQUEST_RESERVATION_LOST", "Assistant request was removed before failure was recorded")
+	}
 	return nil
 }
 
@@ -267,7 +312,7 @@ func commandHandled(out Object) bool {
 
 func isManagedNewsRequest(text string) bool {
 	value := strings.ToLower(strings.TrimSpace(text))
-	for _, phrase := range []string{"đọc bản tin đã lưu", "đọc bản tin tn", "điểm báo tn"} {
+	for _, phrase := range []string{"đọc bản tin đã lưu", "đọc bản tin tn", "điểm báo tn", "tin tức hôm nay", "đọc tin tức hôm nay", "đọc tin hôm nay"} {
 		if value == phrase || strings.HasPrefix(value, phrase+" ") || strings.HasPrefix(value, phrase+"?") {
 			return true
 		}
@@ -379,7 +424,8 @@ func (s *Server) assistantResult(r *http.Request, p *Principal, m Object, mode, 
 	var managedNewsError error
 	lower := strings.ToLower(strings.TrimSpace(str(m, "text")))
 	if isManagedNewsRequest(lower) {
-		managed, err := s.managedNewsDirective(p)
+		managed, err := s.managedNewsDirective(p, m)
+
 		if err == nil {
 			managed["provider_latency_ms"] = time.Since(start).Milliseconds()
 			return managed, nil
@@ -542,6 +588,12 @@ func tnConfirmationSummary(directive Object) string {
 
 var aiPackage = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
 var aiPhone = regexp.MustCompile(`^\+?[0-9]{3,15}$`)
+var tnOpenAppPackages = map[string]bool{
+	"com.google.android.apps.maps": true,
+	"com.google.android.youtube":   true,
+	"com.spotify.music":            true,
+	"com.android.chrome":           true,
+}
 
 func validatedAITool(m Object) (Object, bool, error) {
 	args, _ := m["arguments"].(map[string]any)
@@ -550,7 +602,7 @@ func validatedAITool(m Object) (Object, bool, error) {
 		return nil, false, nil
 	case "open_app":
 		pkg := str(args, "package_name")
-		if !aiPackage.MatchString(pkg) {
+		if !aiPackage.MatchString(pkg) || !tnOpenAppPackages[pkg] {
 			break
 		}
 		return Object{"type": "OpenApp", "payload": Object{"package_name": pkg}}, false, nil

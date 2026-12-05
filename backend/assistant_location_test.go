@@ -144,6 +144,9 @@ func TestLocationOriginalContractReplayOwnershipAndParserValidation(t *testing.T
 	input["parser_result"] = Object{"lat": 10.3, "lon": 106.2}
 	code, response = call(t, s, "POST", "/v1/assistant/location", token, input)
 	requireStatus(t, 409, code, response)
+	if str(response["error"].(map[string]any), "code") != "LOCATION_CALLBACK_CONFLICT" {
+		t.Fatalf("unexpected parser conflict: %#v", response)
+	}
 	input["parser_result"] = Object{"lat": 200, "lon": 106.2}
 	code, response = call(t, s, "POST", "/v1/assistant/location", token, input)
 	requireStatus(t, 400, code, response)
@@ -186,6 +189,10 @@ func TestLocationPrivateCallbacksRemainVolatileAndReplayOnce(t *testing.T) {
 	var calls atomic.Int32
 	locationTestFixture(t, s, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if r.URL.Path == "/gg" {
+			send(w, 200, Object{"code": 0, "data": Object{"speech": Object{"utter_text": "PRIVATE_DIRECTION"}, "direction": Object{"destination": Object{"lat": 10.1, "lon": 106.1}}}})
+			return
+		}
 		send(w, 200, Object{"code": 0, "data": Object{"lat": 10.1, "lon": 106.1, "name": "PRIVATE_DESTINATION"}})
 	})
 	account := guest(t, s)
@@ -213,6 +220,18 @@ func TestLocationPrivateCallbacksRemainVolatileAndReplayOnce(t *testing.T) {
 		}
 	}
 	rows.Close()
+	parserInput := Object{"request_id": "private-location", "action_id": "map-action", "operation": "gg_parser", "parser_result": Object{"lat": 10.1, "lon": 106.1}}
+	code, response = call(t, s, "POST", "/v1/assistant/location", token, parserInput)
+	requireStatus(t, 200, code, response)
+	parserInput["parser_result"] = Object{"lat": 10.2, "lon": 106.1}
+	code, response = call(t, s, "POST", "/v1/assistant/location", token, parserInput)
+	requireStatus(t, 409, code, response)
+	if str(response["error"].(map[string]any), "code") != "LOCATION_CALLBACK_CONFLICT" {
+		t.Fatalf("unexpected private parser conflict: %#v", response)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("private parser conflict reached provider: %d", calls.Load())
+	}
 	s.locationMu.Lock()
 	for key, value := range s.privateLocations {
 		value.Expires = time.Now().Add(-time.Second)
@@ -221,7 +240,7 @@ func TestLocationPrivateCallbacksRemainVolatileAndReplayOnce(t *testing.T) {
 	s.locationMu.Unlock()
 	code, response = call(t, s, "POST", "/v1/assistant/location", token, input)
 	requireStatus(t, 404, code, response)
-	if calls.Load() != 1 {
+	if calls.Load() != 2 {
 		t.Fatal("private callback replayed upstream")
 	}
 }
@@ -250,13 +269,86 @@ func TestLocationConcurrentCallbackAndProviderFailureNeverRepeat(t *testing.T) {
 	code, response := call(t, s, "POST", "/v1/assistant/location", token, input)
 	requireStatus(t, 409, code, response)
 	close(release)
+	if str(response["error"].(map[string]any), "code") != "LOCATION_CALLBACK_IN_PROGRESS" {
+		t.Fatalf("unexpected concurrent retry: %#v", response)
+	}
 	if code = <-finished; code != 502 {
 		t.Fatalf("provider failure returned %d", code)
 	}
 	code, response = call(t, s, "POST", "/v1/assistant/location", token, input)
 	requireStatus(t, 409, code, response)
+	if str(response["error"].(map[string]any), "code") != "LOCATION_CALLBACK_FAILED" {
+		t.Fatal(response)
+	}
 	if calls.Load() != 1 {
 		t.Fatal("concurrent/interrupted callback was sent twice")
+	}
+}
+
+func TestLocationTerminalFailureCannotBeOverwrittenByStaleCompletion(t *testing.T) {
+	s := testServer(t)
+	key, uid, fingerprint := "stale-location", "fixture-owner", "fixture-fingerprint"
+	if result, err := s.reserveLocation(key, uid, fingerprint, false); err != nil || result != nil {
+		t.Fatalf("reserveLocation() = %#v, %v", result, err)
+	}
+	if err := s.failLocation(key, uid, fingerprint, "PROVIDER_HTTP_ERROR", false); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.record("assistant_location", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if str(before, "status") != "failed" || str(before, "failure_code") != "PROVIDER_HTTP_ERROR" {
+		t.Fatalf("unexpected terminal record: %#v", before)
+	}
+	if str(before, "fingerprint") != fingerprint {
+		t.Fatalf("reservation fingerprint changed: %#v", before)
+	}
+	if err := s.completeLocation(key, uid, fingerprint, Object{"status": "resolved"}, false); err == nil {
+		t.Fatal("stale completion unexpectedly succeeded")
+	}
+	after, err := s.record("assistant_location", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jsonText(after) != jsonText(before) || after["result"] != nil {
+		t.Fatalf("stale completion mutated terminal record: before=%#v after=%#v", before, after)
+	}
+}
+
+func TestLocationPrivateTerminalFailureCannotBeOverwrittenByStaleCompletion(t *testing.T) {
+	s := testServer(t)
+	key, uid, fingerprint := "stale-private-location", "fixture-owner", "fixture-fingerprint"
+	if result, err := s.reserveLocation(key, uid, fingerprint, true); err != nil || result != nil {
+		t.Fatalf("reserveLocation() = %#v, %v", result, err)
+	}
+	if err := s.failLocation(key, uid, fingerprint, "PROVIDER_HTTP_ERROR", true); err != nil {
+		t.Fatal(err)
+	}
+	s.locationMu.Lock()
+	before := s.privateLocationReplies[key]
+	s.locationMu.Unlock()
+	if before.FailureCode != "PROVIDER_HTTP_ERROR" || before.Result != nil {
+		t.Fatalf("unexpected private terminal reply: %#v", before)
+	}
+	if err := s.completeLocation(key, uid, fingerprint, Object{"status": "resolved"}, true); err == nil {
+		t.Fatal("stale private completion unexpectedly succeeded")
+	}
+	s.locationMu.Lock()
+	after := s.privateLocationReplies[key]
+	s.locationMu.Unlock()
+	if after.FailureCode != before.FailureCode || after.Result != nil || after.Fingerprint != before.Fingerprint {
+		t.Fatalf("stale private completion mutated terminal reply: before=%#v after=%#v", before, after)
+	}
+}
+
+func TestLocationPersistenceRequiresPendingReservation(t *testing.T) {
+	s := testServer(t)
+	if err := s.failLocation("missing-location", "fixture-owner", "fixture-fingerprint", "PROVIDER_HTTP_ERROR", false); err == nil {
+		t.Fatal("failLocation accepted a missing reservation")
+	}
+	if err := s.completeLocation("missing-location", "fixture-owner", "fixture-fingerprint", Object{"status": "resolved"}, false); err == nil {
+		t.Fatal("completeLocation accepted a missing reservation")
 	}
 }
 

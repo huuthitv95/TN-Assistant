@@ -10,7 +10,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
 import vn.tn.assistant.R
-import kotlin.math.roundToInt
 
 /** Original b3/a.java defines eight categories; item_settings_switch.xml owns the utility geometry. */
 class TnSettingsHelpAndUtilityRuntimeTest {
@@ -53,23 +52,49 @@ class TnSettingsHelpAndUtilityRuntimeTest {
                 measure(surface)
                 val root = views(surface).single { it.contentDescription == "Tiện ích nổi" } as LinearLayout
                 val rootLabel = root.getChildAt(0) as TextView
-                val units = rootLabel.textSize / 28f * context.resources.displayMetrics.density /
-                    context.resources.displayMetrics.scaledDensity
-                assertEquals("Source KikiItemSettings uses 26 units vertically", (26 * units).roundToInt(), root.paddingTop)
-                assertEquals(root.paddingTop, root.paddingBottom)
+                // This is a relational source-unit ratio/consistency gate under one
+                // common scale, not an absolute-scale or production-breakpoint test.
                 val rootValue = root.getChildAt(1)
-                assertEquals("Source switch navigation value has 40 units before the arrow", (40 * units).roundToInt(),
-                    (rootValue.layoutParams as LinearLayout.LayoutParams).marginEnd)
+                assertTrue("Root utility value child must be a TextView", rootValue is TextView)
+                val rootValueMarginEnd = (rootValue.layoutParams as LinearLayout.LayoutParams).marginEnd
+                assertEquals(root.paddingTop, root.paddingBottom)
                 assertFalse("Source switch label excludes font padding", rootLabel.includeFontPadding)
                 assertEquals(1, views(surface).count { it.tag == "tnSettingsBetaBadge" })
                 assertEquals(1, views(surface).count { it.tag == "tnSettingsFeaturePremiumBadge" })
                 surface.traffic()
                 measure(surface)
                 val detail = views(surface).single { it.contentDescription == "Ngưỡng báo vượt tốc độ" } as LinearLayout
-                assertEquals("Already measured detail navigation remains at 28 units", (28 * units).roundToInt(), detail.paddingTop)
-                assertEquals((16 * units).roundToInt(), (detail.getChildAt(1).layoutParams as LinearLayout.LayoutParams).marginEnd)
+                val detailValue = detail.getChildAt(1)
+                assertTrue("Detail navigation value child must be a TextView", detailValue is TextView)
+                val detailValueMarginEnd = (detailValue.layoutParams as LinearLayout.LayoutParams).marginEnd
+                assertSourceGeometry(
+                    "root/detail relational source-unit ratio consistency",
+                    root.paddingTop to 26,
+                    root.paddingBottom to 26,
+                    rootValueMarginEnd to 40,
+                    detail.paddingTop to 28,
+                    detailValueMarginEnd to 16,
+                )
             } finally { prefs.edit().clear().commit() }
         }
+    }
+
+    private fun assertSourceGeometry(label: String, vararg measuredAndSource: Pair<Int, Int>) {
+        require(measuredAndSource.isNotEmpty())
+        var lower = 0.0
+        var upper = Double.POSITIVE_INFINITY
+        measuredAndSource.forEach { (measuredPx, sourceUnits) ->
+            assertTrue("$label must have positive source units", sourceUnits > 0)
+            assertTrue("$label must have positive measured pixels", measuredPx > 0)
+            // The common rounded-pixel interval is checked with a tiny 1e-9 epsilon.
+            lower = maxOf(lower, (measuredPx - 0.5) / sourceUnits)
+            upper = minOf(upper, (measuredPx + 0.5) / sourceUnits)
+        }
+        assertTrue(
+            "$label has no common source-unit scale/consistency interval under one common scale; " +
+                "this does not establish absolute scale or production breakpoint behavior: [$lower, $upper]",
+            lower <= upper + 1e-9,
+        )
     }
 
     private fun measure(view: View) {

@@ -1,0 +1,80 @@
+{
+  "engine": "VieNeu-TTS-v3-Turbo",
+  "model_pins": {
+    "pnnbao-ump/VieNeu-TTS-v3-Turbo": "61b85e3d937fbbacb387714180e8182823512523",
+    "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX": "ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae"
+  },
+  "packages": {
+    "vieneu": "3.8.3",
+    "onnxruntime": "1.30.0",
+    "sea-g2p": "0.10.0"
+  },
+  "source": "https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo",
+  "model_license": "Apache-2.0",
+  "artifacts": [
+    {
+      "path": "android/app/src/independent/res/raw/tn_wake_greeting_1_south.mp3",
+      "voice": "Thùy Dung",
+      "accent": "south",
+      "text": "Chào bạn, bạn cần tôi giúp gì?",
+      "duration_seconds": 1.6,
+      "sha256": "6f259c1f03582d8cb3c9ddb94884d5e6e6248e3d548b3c28032184ac1f05dc0e"
+    },
+    {
+      "path": "android/app/src/independent/res/raw/tn_wake_greeting_1_north.mp3",
+      "voice": "Ngọc Huyền",
+      "accent": "north",
+      "text": "Chào bạn, bạn cần tôi giúp gì?",
+      "duration_seconds": 2.0,
+      "sha256": "42a669a54935336629c575e0e6a6a0e9804325b7414a1ca970a075c4d4479551"
+    },
+    {
+      "path": "android/app/src/independent/res/raw/tn_wake_greeting_2_south.mp3",
+      "voice": "Thùy Dung",
+      "accent": "south",
+      "text": "Vâng, có tôi.",
+      "duration_seconds": 0.88,
+      "sha256": "a7d65ed3cd7f37bb5d48cc0e1f92f3b679a34edbc557174d3a85e6578e7ab842"
+    },
+    {
+      "path": "android/app/src/independent/res/raw/tn_wake_greeting_2_north.mp3",
+      "voice": "Ngọc Huyền",
+      "accent": "north",
+      "text": "Vâng, có tôi.",
+      "duration_seconds": 1.84,
+      "sha256": "530ed6935c3d843b5a98b42e8148af59caeb4a746665424820f86222762215c4"
+    },
+    {
+      "path": "android/app/src/independent/res/raw/tn_wake_greeting_3_south.mp3",
+      "voice": "Thùy Dung",
+      "accent": "south",
+      "text": "Bạn cần tôi hỗ trợ gì?",
+      "duration_seconds": 1.28,
+      "sha256": "1878bc46a5848ce06d472fc304b2f0612478635960c8e8a82cab9026de938852"
+    },
+    {
+      "path": "android/app/src/independent/res/raw/tn_wake_greeting_3_north.mp3",
+      "voice": "Ngọc Huyền",
+      "accent": "north",
+      "text": "Bạn cần tôi hỗ trợ gì?",
+      "duration_seconds": 1.68,
+      "sha256": "4256d54bdeeefe9369e6c5ab870ae696977b7ab5ab77c2c88d9671592925365e"
+    },
+    {
+      "path": "android/app/src/independent/res/raw/tn_wake_greeting_4_south.mp3",
+      "voice": "Thùy Dung",
+      "accent": "south",
+      "text": "Xin chào, tôi có thể giúp gì cho bạn?",
+      "duration_seconds": 2.0,
+      "sha256": "25d434c6d03552cb8671f5da5baa24c67a5e5879000ead21925cf63586c9ea90"
+    },
+    {
+      "path": "android/app/src/independent/res/raw/tn_wake_greeting_4_north.mp3",
+      "voice": "Ngọc Huyền",
+      "accent": "north",
+      "text": "Xin chào, tôi có thể giúp gì cho bạn?",
+      "duration_seconds": 2.48,
+      "sha256": "a70835d488b0f6f24a6bb765de538e17318a049e867b48a3461ea4b94bcf552b"
+    }
+  ]
+}

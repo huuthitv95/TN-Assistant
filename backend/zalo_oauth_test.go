@@ -419,6 +419,66 @@ func TestZaloOAuthExistingIdentityUsesAppScopedAccountAndDeviceLimit(t *testing.
 	}
 }
 
+func TestZaloOAuthFleetLimitRollsBackNewDeviceButAllowsRelink(t *testing.T) {
+	s := independentTestServer(t)
+	var exchanges atomic.Int32
+	zaloFixture(t, s, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			exchanges.Add(1)
+			send(w, 200, Object{"access_token": "fixture-upstream"})
+			return
+		}
+		subject := "fresh-subject"
+		if exchanges.Load() > 1 {
+			subject = "relink-subject"
+		}
+		send(w, 200, Object{"error": 0, "id": subject, "name": "Fixture account"})
+	})
+	account := guest(t, s)
+	guestDevice := str(account["device"].(map[string]any), "id")
+	admin := adminToken(t, s)
+	cfg := runtimeObject(t, s)
+	cfg["max_devices"] = 1
+	status, reply := call(t, s, "PUT", "/v1/admin/runtime/config", admin, Object{"base_revision": 1, "config": cfg})
+	requireStatus(t, 200, status, reply)
+
+	var beforeIdentities, beforeUsers, beforeSessions int
+	s.db.QueryRow("SELECT count(*) FROM records WHERE kind='identities'").Scan(&beforeIdentities)
+	s.db.QueryRow("SELECT count(*) FROM users WHERE role<>'admin'").Scan(&beforeUsers)
+	s.db.QueryRow("SELECT count(*) FROM sessions WHERE revoked=0").Scan(&beforeSessions)
+	newDevice := "fixture-fleet-new-device"
+	start := zaloStartFixture(t, s, "", newDevice)
+	status, rejected := zaloCompleteFixture(t, s, start, newDevice)
+	requireStatus(t, 409, status, rejected)
+	if str(rejected["error"].(map[string]any), "code") != "FLEET_DEVICE_LIMIT" {
+		t.Fatal("new Zalo device bypassed fleet limit")
+	}
+	var deviceCount, identities, users, activeSessions int
+	s.db.QueryRow("SELECT count(*) FROM devices WHERE id=?", newDevice).Scan(&deviceCount)
+	s.db.QueryRow("SELECT count(*) FROM records WHERE kind='identities'").Scan(&identities)
+	s.db.QueryRow("SELECT count(*) FROM users WHERE role<>'admin'").Scan(&users)
+	s.db.QueryRow("SELECT count(*) FROM sessions WHERE revoked=0").Scan(&activeSessions)
+	if deviceCount != 0 || identities != beforeIdentities || users != beforeUsers || activeSessions != beforeSessions {
+		t.Fatalf("fleet rejection was not atomic: device=%d identities=%d users=%d sessions=%d", deviceCount, identities, users, activeSessions)
+	}
+	if exchanges.Load() != 1 {
+		t.Fatalf("provider exchange count=%d, want 1", exchanges.Load())
+	}
+
+	relink := zaloStartFixture(t, s, str(account, "access_token"), guestDevice)
+	status, relinked := zaloCompleteFixture(t, s, relink, guestDevice)
+	requireStatus(t, 200, status, relinked)
+	var owner string
+	if err := s.db.QueryRow("SELECT user_id FROM devices WHERE id=?", guestDevice).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	s.db.QueryRow("SELECT count(*) FROM devices").Scan(&deviceCount)
+	s.db.QueryRow("SELECT count(*) FROM sessions WHERE revoked=0").Scan(&activeSessions)
+	if owner == "" || deviceCount != 1 || activeSessions != beforeSessions || exchanges.Load() != 2 {
+		t.Fatalf("relink at fleet capacity was rejected or changed device/session state: owner=%q devices=%d sessions=%d exchanges=%d", owner, deviceCount, activeSessions, exchanges.Load())
+	}
+}
+
 func TestZaloOAuthStrictBearerAndRegisteredRedirectConfiguration(t *testing.T) {
 	s := testServer(t)
 	zaloFixture(t, s, func(w http.ResponseWriter, r *http.Request) {
@@ -432,6 +492,29 @@ func TestZaloOAuthStrictBearerAndRegisteredRedirectConfiguration(t *testing.T) {
 	s.Handler().ServeHTTP(w, r)
 	if w.Code != 401 {
 		t.Fatal("raw token without Bearer scheme authenticated an OAuth link request")
+	}
+	for _, test := range []struct {
+		name, appID, code string
+	}{
+		{"empty app ID", "", "PROVIDER_NOT_CONFIGURED"},
+		{"whitespace app ID", " \t\n ", "PROVIDER_NOT_CONFIGURED"},
+		{"nonnumeric app ID", "123x", "PROVIDER_CONFIG_INVALID"},
+		{"valid app ID", "123456789", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := s.saveProviders(Object{"zalo": Object{"mode": "generic", "secret_env": "ZALO_OAUTH_TEST_SECRET", "options": Object{"app_id": test.appID, "redirect_uri": "https://tn.example/v1/auth/zalo/callback"}}}); err != nil {
+				t.Fatal(err)
+			}
+			status, reply := call(t, s, "POST", "/v1/auth/zalo/start", "", Object{"device_id": "fixture-app-id-" + strings.ReplaceAll(test.name, " ", "-"), "device_name": "Fixture device"})
+			if test.code == "" {
+				requireStatus(t, 200, status, reply)
+				return
+			}
+			requireStatus(t, 503, status, reply)
+			if test.code != "" && str(reply["error"].(map[string]any), "code") != test.code {
+				t.Fatalf("error code = %q, want %q", str(reply["error"].(map[string]any), "code"), test.code)
+			}
+		})
 	}
 	for _, redirect := range []string{"http://tn.example/callback", "https://user:password@tn.example/callback", "https://tn.example/callback?secret=value", "https://tn.example/callback#fragment"} {
 		if err := s.saveProviders(Object{"zalo": Object{"mode": "generic", "secret_env": "ZALO_OAUTH_TEST_SECRET", "options": Object{"app_id": "123456789", "redirect_uri": redirect}}}); err != nil {

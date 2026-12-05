@@ -278,13 +278,13 @@ func TestIndependentDeviceEventsOwnershipIdempotenceAndActions(t *testing.T) {
 	requireStatus(t, 403, status, out)
 	status, out = call(t, s, "POST", "/v1/device/events", token, event)
 	requireStatus(t, 200, status, out)
-	if out["replayed"] != false {
-		t.Fatal(out)
+	if out["accepted"] != true || out["replayed"] != false || integer(out, "generation", 0) != 1 || str(out, "event_id") != "event.1" {
+		t.Fatal("first device event receipt omitted required fields", out)
 	}
 	status, out = call(t, s, "POST", "/v1/device/events", token, event)
 	requireStatus(t, 200, status, out)
-	if out["replayed"] != true {
-		t.Fatal(out)
+	if out["accepted"] != true || out["replayed"] != true || integer(out, "generation", 0) != 1 || str(out, "event_id") != "event.1" {
+		t.Fatal("replayed device event receipt omitted required fields", out)
 	}
 	event["data"] = Object{"duration_ms": 2000}
 	status, out = call(t, s, "POST", "/v1/device/events", token, event)
@@ -300,10 +300,13 @@ func TestIndependentDeviceEventsOwnershipIdempotenceAndActions(t *testing.T) {
 	requireStatus(t, 404, status, out)
 	status, out = call(t, s, "POST", "/v1/device/actions/results", token, action)
 	requireStatus(t, 200, status, out)
+	if out["accepted"] != true || out["replayed"] != false || integer(out, "generation", 0) != 1 || str(out, "request_id") != "request.1" || str(out, "action_id") != "action.1" {
+		t.Fatal("first action receipt omitted required fields", out)
+	}
 	status, out = call(t, s, "POST", "/v1/device/actions/results", token, action)
 	requireStatus(t, 200, status, out)
-	if out["replayed"] != true {
-		t.Fatal(out)
+	if out["accepted"] != true || out["replayed"] != true || integer(out, "generation", 0) != 1 || str(out, "request_id") != "request.1" || str(out, "action_id") != "action.1" {
+		t.Fatal("replayed action receipt omitted required fields", out)
 	}
 	action["result"] = "failed"
 	status, out = call(t, s, "POST", "/v1/device/actions/results", token, action)
@@ -319,6 +322,33 @@ func TestIndependentDeviceEventsOwnershipIdempotenceAndActions(t *testing.T) {
 	s.db.QueryRow("SELECT count(*) FROM records WHERE kind='device_action_result'").Scan(&actions)
 	if events != 1 || actions != 1 {
 		t.Fatal(events, actions)
+	}
+}
+
+func TestIndependentActionResultsRejectMalformedIdentifiers(t *testing.T) {
+	s := independentTestServer(t)
+	token := str(guest(t, s), "access_token")
+	cases := []Object{
+		{"request_id": "", "action_id": "action.1", "result": "success"},
+		{"request_id": ".request", "action_id": "action.1", "result": "success"},
+		{"request_id": "request/1", "action_id": "action.1", "result": "success"},
+		{"request_id": "request.1", "action_id": "bad action", "result": "success"},
+		{"request_id": strings.Repeat("x", 129), "action_id": "action.1", "result": "success"},
+		{"request_id": "request.1", "action_id": float64(42), "result": "success"},
+	}
+	for _, input := range cases {
+		status, response := call(t, s, "POST", "/v1/device/actions/results", token, input)
+		requireStatus(t, 400, status, response)
+		if str(response["error"].(map[string]any), "code") != "INVALID_ACTION_RESULT" {
+			t.Fatalf("malformed action result returned wrong error: %#v", response)
+		}
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT count(*) FROM records WHERE kind='device_action_result'").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("malformed action results were persisted: %d", count)
 	}
 }
 
@@ -537,6 +567,11 @@ func TestIndependentPublicReadyAndAuthenticatedCapabilities(t *testing.T) {
 	t.Setenv("TN_RUNTIME_MODE", "")
 	if configEnv().RuntimeMode != "independent" {
 		t.Fatal("production did not default independent")
+	}
+	status, traffic := call(t, s, "GET", "/v1/traffic/config", str(guest(t, s), "access_token"), nil)
+	requireStatus(t, 200, status, traffic)
+	if traffic["enabled"] == true || str(traffic, "status") != "DISABLED" {
+		t.Fatalf("independent traffic must not default enabled: %#v", traffic)
 	}
 	_ = time.Second
 }

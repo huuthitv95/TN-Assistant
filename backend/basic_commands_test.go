@@ -213,7 +213,7 @@ func TestTNRouterPreservesNavigationTextAcrossVietnameseInputForms(t *testing.T)
 		{"  dẫn   đường\tđến  Đà Nẵng  ", "Đà Nẵng"},
 		{"chi duong den A", "A"},
 	} {
-		out, err := server.tnCommandAssistant(test.text)
+		out, err := server.tnCommandAssistant(Object{"text": test.text})
 		if err != nil {
 			t.Fatalf("%q: %v", test.text, err)
 		}
@@ -238,7 +238,7 @@ func TestTNRouterRecognizesApplicationAliasesWithAndWithoutAccents(t *testing.T)
 		{"mở trình duyệt chrome", "com.android.chrome"},
 		{"mo trinh duyet chrome", "com.android.chrome"},
 	} {
-		out, err := server.tnCommandAssistant(test.text)
+		out, err := server.tnCommandAssistant(Object{"text": test.text})
 		if err != nil {
 			t.Fatalf("%q: %v", test.text, err)
 		}
@@ -277,7 +277,7 @@ func TestIndependentNavigationRetainsDestinationThroughAuthenticatedAPI(t *testi
 
 func TestIndependentUnknownCommandIsNotMistakenForAHandledIntent(t *testing.T) {
 	server := &Server{}
-	unknown, err := server.tnCommandAssistant("Giải thích vì sao bầu trời có màu xanh")
+	unknown, err := server.tnCommandAssistant(Object{"text": "Giải thích vì sao bầu trời có màu xanh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestIndependentUnknownCommandIsNotMistakenForAHandledIntent(t *testing.T) {
 		t.Fatal("Unknown TN reply swallowed the AI fallback")
 	}
 	for _, text := range []string{"mấy giờ rồi", "chỉ đường đến Đà Nẵng", "mở bản đồ"} {
-		out, err := server.tnCommandAssistant(text)
+		out, err := server.tnCommandAssistant(Object{"text": text})
 		if err != nil || !commandHandled(out) {
 			t.Fatalf("Known command %q must stay local: %v", text, err)
 		}
@@ -642,5 +642,94 @@ func TestIndependentConfirmationConcurrentClicksEmitOneSensitiveDirective(t *tes
 	}
 	if executions != 1 {
 		t.Fatalf("concurrent consent emitted %d sensitive directives", executions)
+	}
+}
+
+func TestTNTimeQueryClassifierAcceptsOnlyCompleteSupportedPhrases(t *testing.T) {
+	positive := []string{
+		"mấy giờ vậy", "cho tôi biết mấy giờ", "mấy giờ hiện tại",
+		"mấy giờ vậy,", "cho tôi biết mấy giờ…", "mấy giờ rồi?", "mấy giờ vậy,!…",
+		"bây giờ là mấy giờ", "hiện tại mấy giờ",
+	}
+	for _, text := range positive {
+		if !isTNTimeQuery(text) {
+			t.Errorf("isTNTimeQuery(%q) = false, want true", text)
+		}
+	}
+	negative := []string{
+		"bảy giờ", "bay giờ", "bảy giờ vậy", "bay giờ vậy",
+		"đặt báo thức mấy giờ", "hẹn giờ mấy giờ", "nhắc tôi mấy giờ",
+		"mấy giờ vậy ngày mai", "mấy giờ vậy và mở bản đồ",
+		"mấy, giờ", "mấy giờ, vậy", "cho tôi biết mấy giờ nhé",
+		"bảy  giờ", "bảy\tgiờ", "bảy\tgiờ vậy", "bảy  giờ vậy", "bảy\tgiờ\tvậy",
+		"mấy giờ! gọi cho Nam", "mấy giờ hiện tại? thêm nội dung",
+	}
+	for _, text := range negative {
+		if isTNTimeQuery(text) {
+			t.Errorf("isTNTimeQuery(%q) = true, want false", text)
+		}
+	}
+}
+
+func TestTNTimeQueryRoutesNewPhraseThroughAssistant(t *testing.T) {
+	server := &Server{}
+	out, err := server.tnCommandAssistant(Object{"text": "cho tôi biết mấy giờ"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !commandHandled(out) || str(out, "source") != "tn_command_router" || str(out, "utterance") == "" {
+		t.Fatalf("new time phrase did not use the local route: %v", out)
+	}
+}
+
+func TestSpokenTimeAtDaypartBoundaries(t *testing.T) {
+	cases := map[string]string{"00:00": "12 giờ đêm", "04:59": "4 giờ 59 phút đêm", "05:00": "5 giờ sáng", "11:00": "11 giờ trưa", "12:00": "12 giờ trưa", "13:00": "1 giờ chiều", "18:00": "6 giờ tối", "19:05": "7 giờ 5 phút tối", "22:00": "10 giờ đêm"}
+	for input, want := range cases {
+		instant, err := time.Parse("15:04", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := spokenTNTime(instant); got != "Bây giờ là "+want {
+			t.Errorf("%s: %s", input, got)
+		}
+	}
+}
+
+func TestWakeAssistantSpeechAndTimeUseTheRealRoutes(t *testing.T) {
+	s := independentTestServer(t)
+	token := adminToken(t, s)
+	capabilities := Object{"wake_action_speech": true, "basic_alerts": true}
+	ask := func(input Object) Object {
+		t.Helper()
+		input["client_capabilities"] = capabilities
+		code, answer := call(t, s, "POST", "/v1/assistant/text", token, input)
+		requireStatus(t, 200, code, answer)
+		return answer
+	}
+	open := ask(Object{"text": "mở bản đồ", "mode": "tools"})
+	actions := objectDirectives(open)
+	if str(open, "utterance") != "Vâng, tôi sẽ mở bản đồ cho bạn ngay." || len(actions) != 2 || str(actions[0], "type") != "SpeechSynthesizer" || str(actions[1], "type") != "OpenApp" {
+		t.Fatal(open)
+	}
+	for _, zone := range []string{"", "Pacific/Honolulu", "GMT+05:30"} {
+		input := Object{"text": "Mấy giờ rồi?", "mode": "commands"}
+		if zone != "" {
+			input["timezone"] = zone
+		}
+		before, _ := basicAlertClock(input, time.Now())
+		answer := ask(input)
+		after, _ := basicAlertClock(input, time.Now())
+		if said := str(answer, "utterance"); (said != spokenTNTime(before) && said != spokenTNTime(after)) || len(objectDirectives(answer)) != 1 {
+			t.Fatal(answer)
+		}
+	}
+	prompt := ask(Object{"text": "gọi số 0912345678", "mode": "tools"})
+	if prompt["confirmation_required"] != true || strings.Contains(str(prompt, "utterance"), "tôi sẽ") {
+		t.Fatal(prompt)
+	}
+	confirm := ask(Object{"text": "Xác nhận", "mode": "commands", "conversation_id": prompt["conversation_id"], "confirmation_token": prompt["confirmation_token"]})
+	actions = objectDirectives(confirm)
+	if len(actions) != 2 || str(actions[0], "type") != "SpeechSynthesizer" || str(actions[1], "type") != "PhoneCall" {
+		t.Fatal(confirm)
 	}
 }

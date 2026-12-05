@@ -12,6 +12,71 @@ import (
 
 var trafficRegistration = regexp.MustCompile(`^[A-Za-z0-9 .-]{3,24}$`)
 
+func normalizeTrafficCheckResponse(input Object) (Object, error) {
+	violations, hasViolations := input["violations"]
+	data, hasData := input["data"]
+	status, hasStatus := input["status"]
+	if hasViolations && hasData {
+		return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic provider returned conflicting violation fields")
+	}
+	if hasViolations || hasData {
+		raw := violations
+		if !hasViolations {
+			raw = data
+		}
+		rows, ok := raw.([]any)
+		if !ok {
+			return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic provider violations must be an array")
+		}
+		if hasStatus {
+			return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic provider returned conflicting status")
+		}
+		return projectTrafficRows(rows)
+	}
+	if hasStatus {
+		text, ok := status.(string)
+		if ok && len(text) > 0 && len(text) <= 256 {
+			return Object{"status": text}, nil
+		}
+		return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic provider status is invalid")
+	}
+	return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic provider response lacks documented violations or status")
+}
+
+func projectTrafficRows(rows []any) (Object, error) {
+	if len(rows) > 500 {
+		return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic provider returned too many violations")
+	}
+	allowed := map[string]bool{"dateTime": true, "location": true, "offence": true, "amount": true, "status": true}
+	out := make([]Object, 0, len(rows))
+	for _, value := range rows {
+		row, ok := value.(map[string]any)
+		if !ok {
+			return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic violation row must be an object")
+		}
+		clean := Object{}
+		recognized := false
+		for key, item := range row {
+			if !allowed[key] {
+				continue
+			}
+			text, ok := item.(string)
+			if !ok || len(text) > 2000 {
+				return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic violation field is invalid")
+			}
+			if text != "" {
+				recognized = true
+			}
+			clean[key] = text
+		}
+		if !recognized {
+			return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Traffic violation row lacks documented values")
+		}
+		out = append(out, clean)
+	}
+	return Object{"violations": out}, nil
+}
+
 // Exact Original h0/a.b upload. The authenticated action supplies the plate;
 // neither a client-selected plate nor a client URL can use provider credentials.
 func (s *Server) assistantTrafficViolations(w http.ResponseWriter, r *http.Request, principal *Principal) error {
@@ -28,7 +93,7 @@ func (s *Server) assistantTrafficViolations(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	requestID, actionID := str(m, "request_id"), str(m, "action_id")
-	if !aiIdentifier.MatchString(requestID) || !aiIdentifier.MatchString(actionID) {
+	if !aiIdentifier.MatchString(requestID) || !legacyActionIdentifier.MatchString(actionID) {
 		return problem(400, "INVALID_TRAFFIC_UPLOAD", "Valid request and action identifiers required")
 	}
 	rows, ok := m["violations"].([]any)
@@ -94,6 +159,9 @@ func (s *Server) assistantTrafficViolations(w http.ResponseWriter, r *http.Reque
 	defer cancel()
 	raw, _, err := providerRequest(ctx, p, "application/x-www-form-urlencoded", []byte(form.Encode()))
 	if err != nil {
+		if persistErr := s.failLocation(key, provenance.Owner, fingerprint, callbackFailureCode(err), provenance.Private); persistErr != nil {
+			return persistErr
+		}
 		return err
 	}
 	// Original ignores the HTTP2xx body. Honor an explicit error if a deployed
@@ -103,7 +171,11 @@ func (s *Server) assistantTrafficViolations(w http.ResponseWriter, r *http.Reque
 	if json.Unmarshal(raw, &response) == nil {
 		for _, name := range []string{"code", "status", "error_code"} {
 			if _, exists := response[name]; exists && integer(response, name, -1) != 0 {
-				return problem(502, "TRAFFIC_UPLOAD_REJECTED", "Traffic provider rejected the update")
+				failureErr := problem(502, "TRAFFIC_UPLOAD_REJECTED", "Traffic provider rejected the update")
+				if persistErr := s.failLocation(key, provenance.Owner, fingerprint, "TRAFFIC_UPLOAD_REJECTED", provenance.Private); persistErr != nil {
+					return persistErr
+				}
+				return failureErr
 			}
 		}
 	}

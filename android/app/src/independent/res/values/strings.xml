@@ -17,7 +17,7 @@
     <string name="tn_welcome_login">ĐĂNG NHẬP</string>
     <string name="tn_welcome_register">TẠO TÀI KHOẢN TN</string>
     <string name="tn_welcome_voice_title">Làm quen với TN</string>
-    <string name="tn_welcome_voice_description">Nhấn Nói rồi đọc “TN ơi, mở bản đồ”. TN chỉ ghi âm sau khi bạn nhấn nút và cấp quyền micro.</string>
+    <string name="tn_welcome_voice_description">Nhấn Nói rồi đọc “Xin chào TN, mở bản đồ”. TN chỉ ghi âm sau khi bạn nhấn nút và cấp quyền micro.</string>
     <string name="tn_welcome_finish_title">Cài đặt hoàn tất</string>
     <string name="tn_welcome_finish_description">Thiết lập tài khoản đã hoàn tất. Bắt đầu trò chuyện hoặc nhập lệnh cho TN Assistant.</string>
     <string name="tn_welcome_finish">BẮT ĐẦU SỬ DỤNG</string>

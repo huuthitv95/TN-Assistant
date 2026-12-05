@@ -44,13 +44,13 @@ class TnWakeService : Service() {
     private val active = AtomicBoolean(false)
     private val forcedCapture = AtomicBoolean(false)
     private val cancelCapture = AtomicBoolean(false)
-    private val outputPauses = TnWakeOutputPauseLeases()
+    private val outputPauses get() = processOutputPauses
     private lateinit var backend: TnVoiceBackendClient
     private lateinit var prefs: android.content.SharedPreferences
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var recorderOwner: TnWakeRunCoordinator.Run? = null
     @Volatile private var captureThread: Thread? = null
-    @Volatile private var message = "Đang khởi động nghe “TN ơi”…"
+    @Volatile private var message = "Đang khởi động nghe “Xin chào TN”…"
     @Volatile private var listeningForCommand = false
     @Volatile private var readFrames = 0L
     @Volatile private var ready = false
@@ -193,7 +193,7 @@ class TnWakeService : Service() {
         val finalDecision = decisionFor(freshMe, verificationElapsed)
         if (!finalDecision.authorized) throw IOException(wakeEntitlementMessage(finalDecision.reason))
         if (values.opt("wake_word_enabled") != true) {
-            throw IOException("“TN ơi” đang tắt trong cài đặt tài khoản.")
+            throw IOException("“Xin chào TN” đang tắt trong cài đặt tài khoản.")
         }
         if (!enabled(run)) return
         for (key in listOf("conversation_idle_timeout_ms", "command_end_silence_ms")) {
@@ -203,12 +203,12 @@ class TnWakeService : Service() {
     }
 
     private fun wakeEntitlementMessage(reason: TnWakeEntitlementPolicy.Decision.Reason): String = when (reason) {
-        TnWakeEntitlementPolicy.Decision.Reason.FEATURE_DENIED -> "Tài khoản chưa có quyền dùng “TN ơi”."
+        TnWakeEntitlementPolicy.Decision.Reason.FEATURE_DENIED -> "Tài khoản chưa có quyền dùng “Xin chào TN”."
         TnWakeEntitlementPolicy.Decision.Reason.ROLE_MISSING,
         TnWakeEntitlementPolicy.Decision.Reason.MALFORMED_ENTITLEMENTS,
         TnWakeEntitlementPolicy.Decision.Reason.SERVER_TIME_MISSING,
-        TnWakeEntitlementPolicy.Decision.Reason.EXPIRY_MISSING -> "Chưa xác minh được thời hạn dùng “TN ơi”."
-        TnWakeEntitlementPolicy.Decision.Reason.GRANT_EXPIRED -> "Quyền dùng “TN ơi” đã hết hạn. Hãy kiểm tra lại tài khoản."
+        TnWakeEntitlementPolicy.Decision.Reason.EXPIRY_MISSING -> "Chưa xác minh được thời hạn dùng “Xin chào TN”."
+        TnWakeEntitlementPolicy.Decision.Reason.GRANT_EXPIRED -> "Quyền dùng “Xin chào TN” đã hết hạn. Hãy kiểm tra lại tài khoản."
         TnWakeEntitlementPolicy.Decision.Reason.AUTHORIZED -> ""
     }
 
@@ -221,7 +221,7 @@ class TnWakeService : Service() {
             if (!enabled(run)) return
             val captureDeadline = SystemClock.elapsedRealtime() + 10000
             while (enabled(run) && lease == null) {
-                if (SystemClock.elapsedRealtime() >= captureDeadline) throw IOException("Micro đang được dùng. Hãy dừng ghi âm hoặc phát giọng nói rồi bật lại “TN ơi”.")
+                if (SystemClock.elapsedRealtime() >= captureDeadline) throw IOException("Micro đang được dùng. Hãy dừng ghi âm hoặc phát giọng nói rồi bật lại “Xin chào TN”.")
                 lease = TnRecordingSessionGate.process.begin()
                 if (lease == null) Thread.sleep(50)
             }
@@ -231,9 +231,9 @@ class TnWakeService : Service() {
             if (!enabled(run)) return
             var paused = false
             val samples = ShortArray(512)
-            update("Đang chờ “TN ơi”", false)
+            update("Đang chờ “Xin chào TN”", false)
             while (enabled(run) && owned.isActive) {
-                if (!microphoneAllowed(this)) throw IOException("Quyền micro đã bị thu hồi. “TN ơi” đã dừng.")
+                if (!microphoneAllowed(this)) throw IOException("Quyền micro đã bị thu hồi. “Xin chào TN” đã dừng.")
                 if (outputPauses.activeCount > 0) {
                     closeRecorder(run)
                     if (!paused) { window.reset(); engine.reset(); paused = true }
@@ -246,7 +246,7 @@ class TnWakeService : Service() {
                     window.reset()
                     engine.reset()
                     forcedCapture.set(false)
-                    update("Đang kiểm tra quyền dùng “TN ơi”…", false)
+                    update("Đang kiểm tra quyền dùng “Xin chào TN”…", false)
                     verifyEntitlement(run)
                     continue
                 }
@@ -270,7 +270,7 @@ class TnWakeService : Service() {
                 }
                 if (cancelCapture.compareAndSet(true, false)) {
                     forcedCapture.set(false); window.reset(); engine.reset()
-                    update("Đã dừng câu lệnh. Đang chờ “TN ơi”", false)
+                    update("Đã dừng câu lệnh. Đang chờ “Xin chào TN”", false)
                 }
                 if (forcedCapture.compareAndSet(true, false)) {
                     window.followUp(SystemClock.elapsedRealtime(), prefs.getInt("conversation_idle_timeout_ms", 10000))
@@ -280,9 +280,10 @@ class TnWakeService : Service() {
                 val count = recorder!!.read(samples, 0, samples.size)
                 if (!enabled(run)) break
                 if (verificationDue()) continue
-                // Admission and every consumer of the returned block are one
-                // pause boundary. A pause requested during this section is
-                // queued until it ends, rather than racing a snapshot check.
+                // Build the candidate under the read boundary only. Processing
+                // happens after pending output leases have become active, and is
+                // protected by an atomic admission permit.
+                var utterance: WakeCommandWindow.Utterance? = null
                 val admitted = outputPauses.withProcessing {
                     if (verificationDue()) return@withProcessing
                     if (count < 0) throw IOException("Không đọc được micro. Hãy đóng ứng dụng đang chiếm micro rồi bật lại.")
@@ -294,34 +295,60 @@ class TnWakeService : Service() {
                         // writing it here would let an old service start race a newer
                         // Tắt operation.
                         ready = true
-                        update("Đang chờ “TN ơi” · Micro đang hoạt động", false)
+                        update("Đang chờ “Xin chào TN” · Micro đang hoạt động", false)
                     }
                     engine.setEndSilenceMillis(prefs.getInt("command_end_silence_ms", 1000))
-                    val woke = window.waitingForWake && engine.wake(samples, count)
                     val ended = engine.endpoint(samples, count)
+                    val wasWaitingForWake = window.waitingForWake
+                    val woke = wasWaitingForWake && engine.wake(samples, count, ended)
                     if (woke) update("TN đang nghe…", true)
                     val previousPhase = window.phase
-                    val utterance = window.accept(samples, count, woke, engine.isSpeech, ended, SystemClock.elapsedRealtime())
+                    // A completed Vosk wake may arrive in either of the two
+                    // blocks after Silero's endpoint. Keep the endpoint frame
+                    // in the pre-roll until that bounded decision resolves;
+                    // otherwise a delayed admission captures only the wake
+                    // block and boundary validation cannot find its prefix.
+                    val deferEndpoint = wasWaitingForWake && ended && !woke
+                    utterance = window.accept(samples, count, woke, engine.isSpeech, ended && !deferEndpoint, SystemClock.elapsedRealtime())
+                    if (utterance != null) outputPauses.markCandidate()
+                    if (!woke && engine.lastWakeDiagnostic?.resetReason == "grace_exhausted") {
+                        window.reset()
+                    }
                     if (!woke && previousPhase != WakeCommandWindow.Phase.CAPTURING && window.phase == WakeCommandWindow.Phase.CAPTURING) update("TN đang nghe…", true)
-                    if (previousPhase == WakeCommandWindow.Phase.FOLLOW_UP && window.waitingForWake) update("Đang chờ “TN ơi”", false)
-                    if (utterance != null) {
+                    if (previousPhase == WakeCommandWindow.Phase.FOLLOW_UP && window.waitingForWake) update("Đang chờ “Xin chào TN”", false)
+                }
+                if (!admitted) {
+                    closeRecorder(run)
+                    if (!paused) { window.reset(); engine.reset(); paused = true }
+                    continue
+                }
+                val candidate = utterance
+                if (candidate != null) {
+                    val permit = outputPauses.tryAdmit()
+                    if (permit == null) {
+                        closeRecorder(run)
+                        window.reset()
+                        engine.reset()
+                        paused = true
+                        continue
+                    }
+                    try {
                         closeRecorder(run) // No microphone frames or TTS echo enter another turn during network/playback.
                         update("TN đang nhận dạng…", false)
                         var failure: String? = null
-                        val continueConversation = try { process(utterance) } catch (error: Exception) {
+                        val continueConversation = try { process(candidate, engine, permit) } catch (error: Exception) {
                             failure = error.message ?: "Chưa xử lý được câu lệnh qua VPS."
                             false
                         }
                         engine.reset()
                         if (continueConversation) window.followUp(SystemClock.elapsedRealtime(), prefs.getInt("conversation_idle_timeout_ms", 10000))
                         else window.reset()
-                        if (enabled(run)) update(failure ?: if (continueConversation) "Bạn có thể nói tiếp…" else "Đang chờ “TN ơi”", false)
+                        if (enabled(run)) update(failure ?: if (continueConversation) "Bạn có thể nói tiếp…" else "Đang chờ “Xin chào TN”", false)
+                    } finally {
+                        permit.close()
                     }
-                }
-                if (!admitted) {
-                    closeRecorder(run)
-                    if (!paused) { window.reset(); engine.reset(); paused = true }
-                    continue
+                } else {
+                    outputPauses.clearCandidateBoundary()
                 }
             }
         } catch (_: InterruptedException) {
@@ -416,13 +443,35 @@ class TnWakeService : Service() {
         runCatching { held.stop() }; runCatching { held.release() }
     }
 
-    private fun process(utterance: WakeCommandWindow.Utterance): Boolean {
+    private fun process(utterance: WakeCommandWindow.Utterance, engine: NativeAudio, permit: TnWakeOutputPauseLeases.ProcessingPermit): Boolean {
         val currentRun = run ?: return false
         if (!canProcessTurn(currentRun)) return false
-        val transcript = backend.pcm(utterance.pcm).optString("text").trim()
-        if (!canProcessTurn(currentRun)) return false
-        val text = if (utterance.requiresWakePrefix) WakePhrase.commandAfterConfirmedWake(transcript) ?: return false else transcript
-        if (text.isBlank()) return true // A wake alone waits for the next spoken command.
+        val turnActive = { canProcessTurn(currentRun) && !cancelCapture.get() && !forcedCapture.get() }
+        val boundary = if (utterance.requiresWakePrefix) engine.wakeBoundary(utterance.pcm) else null
+        if (!turnActive()) return false
+        if (utterance.requiresWakePrefix && boundary == null) return false
+        var text = ""
+        if (boundary?.isolated != true) {
+            val decoded = arrayOfNulls<String>(1)
+            val admitted = permit.runIfAdmitted {
+                decoded[0] = backend.pcm(if (boundary != null) utterance.pcm.copyOfRange(boundary.commandOffset, utterance.pcm.size) else utterance.pcm)
+                    .optString("text").trim()
+            }
+            if (!admitted) return false
+            val transcript = decoded[0].orEmpty()
+            text = if (utterance.requiresWakePrefix) WakePhrase.commandAfterConfirmedWake(transcript) ?: return false
+            else transcript.takeIf { it.isNotBlank() } ?: return false
+        }
+        if (!turnActive()) return false
+        if (text.isBlank()) {
+            val prompts = if (prefs.getString("agent_voice", "south") == "north") northernGreetings else southernGreetings
+            val prompt = prompts.random()
+            return permit.runIfAdmittedResult { playSpeech(turnActive) { player ->
+                resources.openRawResourceFd(prompt).use { fd ->
+                    player.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                }
+            }} ?: false
+        }
         val uiToken = TnWakeUi.currentToken()
         main.post {
             if (canProcessTurn(currentRun)) {
@@ -434,7 +483,8 @@ class TnWakeService : Service() {
 		if (!canProcessTurn(currentRun)) return false
         val payload = vn.tn.assistant.api.TnAssistantConversation.shared.request(text,
             UUID.randomUUID().toString(), device, owner, { canProcessTurn(currentRun) })
-        if (text.contains("thời tiết", true) || text.contains("nhiệt độ", true)) {
+        payload.getJSONObject("client_capabilities").put("wake_action_speech", true)
+        if (vn.tn.assistant.api.TnWeatherRequestPolicy.isWeatherRequest(text)) {
             val manager = getSystemService(LOCATION_SERVICE) as LocationManager
             val location = try { manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }
                 .filter { System.currentTimeMillis() - it.time <= 600000 }.maxByOrNull { it.time } } catch (_: SecurityException) { null }
@@ -442,16 +492,17 @@ class TnWakeService : Service() {
             payload.put("lat", location.latitude).put("lon", location.longitude)
         }
         if (!canProcessTurn(currentRun)) return false
-        val response = backend.json("/v1/assistant/text", payload)
+        var response: JSONObject? = null
+        if (!permit.runIfAdmitted { response = backend.json("/v1/assistant/text", payload) }) return false
+        val assistantResponse = response ?: return false
         if (!canProcessTurn(currentRun)) return false
-        if (response.optBoolean("replayed")) return true
-        val turnActive = { canProcessTurn(currentRun) && !cancelCapture.get() && !forcedCapture.get() }
-        val needsConfirmation = response.optBoolean("confirmation_required")
-        if (needsConfirmation && !vn.tn.assistant.actions.TnActionConfirmation.shared.offer(response, owner, turnActive))
+        if (assistantResponse.optBoolean("replayed")) return true
+        val needsConfirmation = assistantResponse.optBoolean("confirmation_required")
+        if (needsConfirmation && !vn.tn.assistant.actions.TnActionConfirmation.shared.offer(assistantResponse, owner, wakeActionSpeech = true, active = turnActive))
             throw IOException("Chưa nhận được thông tin xác nhận hợp lệ. Vui lòng gửi lại yêu cầu.")
-        val executable = if (needsConfirmation) vn.tn.assistant.actions.TnActionConfirmation.speechOnly(response) else response
+        val executable = if (needsConfirmation) vn.tn.assistant.actions.TnActionConfirmation.speechOnly(assistantResponse) else assistantResponse
         val summary = vn.tn.assistant.actions.TnDirectiveExecutor(turnActive,
-            speech = { speak(it, turnActive) },
+            speech = { speak(it, turnActive, permit) },
             map = {
                 val uri = Uri.parse(it)
                 uri.scheme == "https" && uri.host == "www.google.com" && uri.path.orEmpty().startsWith("/maps/") && launch(Intent(Intent.ACTION_VIEW, uri), turnActive)
@@ -470,15 +521,34 @@ class TnWakeService : Service() {
             alarm = vn.tn.assistant.actions.TnAlarmControls(this, turnActive) { launch(it, turnActive) }::execute,
             calendar = vn.tn.assistant.actions.TnCalendarControls(this, turnActive)::execute,
             phone = vn.tn.assistant.actions.TnPhoneControls(this, turnActive, launch = { launch(it, turnActive) })::execute,
+            podcast = { payload, details ->
+                vn.tn.assistant.actions.TnManagedPodcastPlayer(
+                    this,
+                    backend,
+                    advancedPlayback = { prefs.getString("playback_mode", "default") == "advanced" },
+                ).execute(payload, details, turnActive)
+            },
             receipt = { id, result, details ->
                 if (canProcessTurn(currentRun)) {
-				backend.json("/v1/device/actions/results", JSONObject().put("request_id", response.optString("request_id"))
-                    .put("action_id", id).put("result", result).put("details", details))
+                    permit.runIfAdmitted {
+                        backend.json("/v1/device/actions/results", JSONObject().put("request_id", assistantResponse.optString("request_id"))
+                            .put("action_id", id).put("result", result).put("details", details))
+                    }
                 }
-            }).execute(executable)
-        if (turnActive() && summary.unsupported > 0) throw IOException("Một số thao tác chưa được TN hỗ trợ trên thiết bị.")
-        if (turnActive() && summary.failed > 0) throw IOException("Có thao tác chưa thực hiện được. Hãy kiểm tra quyền và ứng dụng.")
-        if (turnActive() && summary.interactionRequired > 0) throw IOException("Yêu cầu đã chuyển tới ứng dụng trên thiết bị. Vui lòng kiểm tra kết quả tại đó.")
+            },
+            sideEffectStart = { block -> permit.runIfAdmitted(block) }).execute(executable)
+        val actionMessage = when {
+            summary.unsupported > 0 -> "Thiết bị chưa hỗ trợ thao tác này."
+            summary.failed > 0 -> "Tôi chưa thực hiện được thao tác. Bạn hãy kiểm tra quyền và ứng dụng trên thiết bị."
+            summary.interactionRequired > 0 -> "Bạn hãy hoàn tất thao tác trong ứng dụng vừa mở."
+            else -> null
+        }
+        if (actionMessage != null && turnActive()) {
+            // Device-action receipts describe a recoverable turn outcome. Do not
+            // route it through the listener-fatal catch, which would revoke consent
+            // and stop the continuously enabled wake service.
+            runCatching { permit.runIfAdmitted { speak(actionMessage, turnActive, permit) } }
+        }
         if (needsConfirmation) {
             val uiToken = TnWakeUi.currentToken()
             main.post {
@@ -512,11 +582,24 @@ class TnWakeService : Service() {
         return !expired.get() && turnActive() && launched.get()
     }
 
-    private fun speak(text: String, turnActive: () -> Boolean): Boolean {
+    private fun speak(text: String, turnActive: () -> Boolean, permit: TnWakeOutputPauseLeases.ProcessingPermit): Boolean {
         if (text.isBlank() || !turnActive()) return false
-        val response = backend.json("/v1/tts", JSONObject().put("text", text))
-        val (bytes, extension) = backend.audio(response.optString("url"))
+        var response: JSONObject? = null
+        if (!permit.runIfAdmitted { response = backend.json("/v1/tts", JSONObject().put("text", text)) }) return false
+        val ttsResponse = response ?: return false
+        var audio: Pair<ByteArray, String>? = null
+        if (!permit.runIfAdmitted { audio = backend.audio(ttsResponse.optString("url")) }) return false
+        val (bytes, extension) = audio ?: return false
         val file = File.createTempFile("tn-wake-", ".$extension", cacheDir)
+        try {
+            file.writeBytes(bytes)
+            return permit.runIfAdmittedResult { playSpeech(turnActive) { it.setDataSource(file.absolutePath) } } ?: false
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun playSpeech(turnActive: () -> Boolean, setSource: (MediaPlayer) -> Unit): Boolean {
         val done = CountDownLatch(1)
         val success = AtomicBoolean(false)
         val lostFocus = AtomicBoolean(false)
@@ -524,17 +607,18 @@ class TnWakeService : Service() {
         val focus = TnSpeechAudioFocus(this, prefs.getString("playback_mode", "default") == "advanced") { lostFocus.set(true); done.countDown() }
         try {
             if (!turnActive() || !focus.request()) return false
-            file.writeBytes(bytes)
             player.setAudioAttributes(TnSpeechAudioFocus.audioAttributes())
-            player.setDataSource(file.absolutePath)
+            setSource(player)
             player.setOnCompletionListener { success.set(true); done.countDown() }
             player.setOnErrorListener { _, _, _ -> done.countDown(); true }
-            player.prepare(); player.start()
+            player.prepare()
+            if (!turnActive() || lostFocus.get()) return false
+            player.start()
             val deadline = SystemClock.elapsedRealtime() + 35000
             while (turnActive() && SystemClock.elapsedRealtime() < deadline && !done.await(100, TimeUnit.MILLISECONDS)) { }
             return turnActive() && success.get() && !lostFocus.get()
         } finally {
-            runCatching { player.release() }; focus.close(); file.delete()
+            runCatching { player.release() }; focus.close()
         }
     }
 
@@ -546,7 +630,7 @@ class TnWakeService : Service() {
     private fun verificationDue() = SystemClock.elapsedRealtime() >= verifyByElapsed
 
     private fun canProcessTurn(run: TnWakeRunCoordinator.Run) =
-        !verificationDue() && TnWakeTurnPolicy.canProcess(enabled(run), microphoneAllowed(this))
+        !outputPauses.turnInvalidated && !verificationDue() && TnWakeTurnPolicy.canProcess(enabled(run), microphoneAllowed(this))
 
     private fun update(text: String, listening: Boolean, currentRun: TnWakeRunCoordinator.Run? = run) {
         message = text
@@ -571,12 +655,12 @@ class TnWakeService : Service() {
     }
     private fun notification(text: String): Notification {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(CHANNEL, "Nghe TN ơi", NotificationManager.IMPORTANCE_LOW))
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(CHANNEL, "Nghe Xin chào TN", NotificationManager.IMPORTANCE_LOW))
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val open = PendingIntent.getActivity(this, 167, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
         val stop = PendingIntent.getService(this, 168, Intent(this, TnWakeService::class.java).setAction(ACTION_STOP), flags)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
-        return builder.setSmallIcon(R.drawable.tn_floating_microphone).setContentTitle("TN ơi · Micro đang bật")
+        return builder.setSmallIcon(R.drawable.tn_floating_microphone).setContentTitle("Xin chào TN · Micro đang bật")
             .setContentText(text).setContentIntent(open).setOngoing(true).setShowWhen(false)
             .addAction(Notification.Action.Builder(0, "TẮT NGHE NỀN", stop).build()).build()
     }
@@ -617,7 +701,7 @@ class TnWakeService : Service() {
             }
         }
         TnWakeUi.state(
-            control(this).getString(KEY_ERROR, null) ?: "Đã tắt nghe “TN ơi”.",
+            control(this).getString(KEY_ERROR, null) ?: "Đã tắt nghe “Xin chào TN”.",
             false,
             loginOwner,
             TnWakeUi.currentToken(),
@@ -626,6 +710,10 @@ class TnWakeService : Service() {
     }
 
     companion object {
+        private val southernGreetings = intArrayOf(R.raw.tn_wake_greeting_1_south, R.raw.tn_wake_greeting_2_south,
+            R.raw.tn_wake_greeting_3_south, R.raw.tn_wake_greeting_4_south)
+        private val northernGreetings = intArrayOf(R.raw.tn_wake_greeting_1_north, R.raw.tn_wake_greeting_2_north,
+            R.raw.tn_wake_greeting_3_north, R.raw.tn_wake_greeting_4_north)
         private const val KEY_CONSENT = "microphone_consent"
         private const val KEY_ERROR = "last_error"
         private const val ACTION_STOP = "vn.tn.assistant.STOP_WAKE_LISTENING"
@@ -634,6 +722,7 @@ class TnWakeService : Service() {
         private const val NOTIFICATION = 167
         @Volatile private var instance: TnWakeService? = null
         private val processRuns = TnWakeRunCoordinator()
+        private val processOutputPauses = TnWakeOutputPauseLeases()
         private val nextService = java.util.concurrent.atomic.AtomicLong()
         private fun nextServiceId() = nextService.incrementAndGet()
         private fun control(context: Context) = context.getSharedPreferences("tn-wake-control-v1", Context.MODE_PRIVATE)
@@ -646,9 +735,9 @@ class TnWakeService : Service() {
         fun capturedFrames(): Long = instance?.readFrames ?: 0L
         fun isReady(): Boolean = instance?.let { it.ready && it.active.get() && it.readFrames > 0 } == true
         fun status(context: Context): String = lastError(context) ?: when {
-            isReady() -> "Đang nghe “TN ơi” · Micro đang hoạt động"
-            consented(context) -> "Đang bật nghe “TN ơi”…"
-            else -> "Đã tắt nghe “TN ơi”."
+            isReady() -> "Đang nghe “Xin chào TN” · Micro đang hoạt động"
+            consented(context) -> "Đang bật nghe “Xin chào TN”…"
+            else -> "Đã tắt nghe “Xin chào TN”."
         }
         fun lastError(context: Context): String? = control(context).getString(KEY_ERROR, null)
         fun microphoneAllowed(context: Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -679,7 +768,7 @@ class TnWakeService : Service() {
 
         fun microphoneRevoked(context: Context) {
             disableRuntime(context)
-            val message = "Quyền micro đã bị thu hồi. Hãy cấp lại quyền rồi bật “TN ơi”."
+            val message = "Quyền micro đã bị thu hồi. Hãy cấp lại quyền rồi bật “Xin chào TN”."
             control(context).edit().putString(KEY_ERROR, message).apply()
             val owner = TnSessionStore.get(context).actionGeneration()
             TnWakeUi.state(message, false, owner, TnWakeUi.currentToken())
@@ -690,6 +779,11 @@ class TnWakeService : Service() {
                 true
             }
         } ?: false
-        fun pauseForOutput(): AutoCloseable = instance?.outputPauses?.acquire() ?: AutoCloseable { }
+        /**
+         * Output pauses belong to the process, not to the transient service instance.
+         * A replacement can clear [instance] while the old worker is still unwinding;
+         * output during that handoff must still invalidate/block wake processing.
+         */
+        fun pauseForOutput(): AutoCloseable = processOutputPauses.acquire()
     }
 }

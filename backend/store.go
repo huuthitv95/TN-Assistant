@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,8 +19,42 @@ import (
 	"time"
 )
 
-//go:embed migrations/001_initial.sql
-var initialMigration string
+//go:embed migrations/001_initial.sql migrations/002_runtime_tables.sql
+var migrationFiles embed.FS
+
+const latestMigrationVersion = 2
+
+var migrationPlan = []struct {
+	version int
+	file    string
+}{
+	{1, "migrations/001_initial.sql"},
+	{2, "migrations/002_runtime_tables.sql"},
+}
+
+// requiredSchemaColumns is intentionally kept in code rather than inferred from
+// the migration files. A database can claim a migration version while having a
+// partially-created or manually altered table; maintenance operations must not
+// treat that database as supported merely because schema_migrations looks right.
+var requiredSchemaColumns = map[string][]string{
+	"schema_migrations":      {"version", "applied_at"},
+	"users":                  {"id", "username", "name", "role", "password_hash", "device_limit", "created_at"},
+	"devices":                {"id", "user_id", "name", "created_at"},
+	"sessions":               {"id", "user_id", "device_id", "access_hash", "refresh_hash", "family", "access_expires", "refresh_expires", "revoked"},
+	"settings":               {"user_id", "data"},
+	"records":                {"kind", "id", "owner", "data", "created_at"},
+	"activation_codes":       {"code", "product_id", "remaining", "expires_at", "created_at"},
+	"redemptions":            {"code", "user_id", "entitlement_id"},
+	"payments":               {"id", "user_id", "product_id", "status", "amount", "currency", "duration_days", "created_at"},
+	"payment_events":         {"event_id", "order_id", "status", "created_at"},
+	"entitlements":           {"id", "user_id", "product_id", "source", "starts_at", "expires_at"},
+	"link_codes":             {"code", "user_id", "device_id", "status", "expires_at", "linked_user_id", "source"},
+	"speech_provider_checks": {"kind", "provider", "last_success_utc"},
+	"deepgram_usage":         {"month_utc", "audio_ms"},
+	"azure_tts_usage":        {"month_utc", "chars"},
+	"managed_roads":          {"id", "kind", "latitude", "longitude", "data"},
+	"managed_road_index":     {"id", "min_lat", "max_lat", "min_lon", "max_lon"},
+}
 
 type Object = map[string]any
 type Config struct {
@@ -101,33 +135,205 @@ func openServer(c Config) (*Server, error) {
 	}
 	return s, nil
 }
+
+type schemaQueryer interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func readMigrationHistory(db schemaQueryer) ([]int, error) {
+	rows, err := db.Query("SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	history := []int{}
+	for rows.Next() {
+		var version int
+		if err = rows.Scan(&version); err != nil {
+			return nil, err
+		}
+		history = append(history, version)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return history, nil
+}
+
+func validateMigrationHistory(history []int, expectedVersion int) error {
+	if expectedVersion < 0 || len(history) != expectedVersion {
+		return errors.New("database schema migration history is invalid")
+	}
+	for index, version := range history {
+		if version != index+1 {
+			return errors.New("database schema migration history is invalid")
+		}
+	}
+	return nil
+}
+
+func schemaTableColumns(db schemaQueryer, table string) (map[string]struct{}, error) {
+	rows, err := db.Query(`PRAGMA table_info("` + strings.ReplaceAll(table, `"`, `""`) + `")`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := map[string]struct{}{}
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err = rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return nil, err
+		}
+		columns[name] = struct{}{}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(columns) == 0 {
+		return nil, fmt.Errorf("required schema table %q is missing", table)
+	}
+	return columns, nil
+}
+
+func schemaTableSQL(db schemaQueryer, table string) (string, error) {
+	rows, err := db.Query("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", table)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err = rows.Err(); err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("required schema table %q is missing", table)
+	}
+	var definition sql.NullString
+	if err = rows.Scan(&definition); err != nil {
+		return "", err
+	}
+	if !definition.Valid {
+		return "", fmt.Errorf("required schema table %q has no definition", table)
+	}
+	return definition.String, nil
+}
+
+func validateManagedRoadIndex(db schemaQueryer) error {
+	definition, err := schemaTableSQL(db, "managed_road_index")
+	if err != nil {
+		return err
+	}
+	normalized := strings.ToLower(strings.Join(strings.Fields(definition), " "))
+	if !strings.HasPrefix(normalized, "create virtual table ") || !strings.Contains(normalized, " using rtree") {
+		return errors.New("managed_road_index must be a SQLite RTree virtual table")
+	}
+	for _, shadow := range []string{
+		"managed_road_index_node",
+		"managed_road_index_rowid",
+		"managed_road_index_parent",
+	} {
+		var present int
+		if err = db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", shadow).Scan(&present); err != nil {
+			return err
+		}
+		if present != 1 {
+			return fmt.Errorf("managed_road_index shadow table %q is missing", shadow)
+		}
+	}
+	return nil
+}
+
+func validateSchemaShape(db schemaQueryer, expectedVersion int) error {
+	for table, required := range requiredSchemaColumns {
+		if expectedVersion < 2 {
+			switch table {
+			case "speech_provider_checks", "deepgram_usage", "azure_tts_usage", "managed_roads", "managed_road_index":
+				continue
+			}
+		}
+		columns, columnErr := schemaTableColumns(db, table)
+		if columnErr != nil {
+			return columnErr
+		}
+		for _, column := range required {
+			if _, ok := columns[column]; !ok {
+				return fmt.Errorf("required schema table %q is missing column %q", table, column)
+			}
+		}
+	}
+	if expectedVersion >= 2 {
+		if err := validateManagedRoadIndex(db); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateSupportedSchema(db *sql.DB, expectedVersion int) error {
+	if expectedVersion < 1 || expectedVersion > latestMigrationVersion {
+		return errors.New("database schema version is unsupported")
+	}
+	history, err := readMigrationHistory(db)
+	if err != nil {
+		return err
+	}
+	if err = validateMigrationHistory(history, expectedVersion); err != nil {
+		return err
+	}
+	return validateSchemaShape(db, expectedVersion)
+}
+
 func (s *Server) migrate() error {
-	_, e := s.db.Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000; CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)")
-	if e != nil {
-		return e
+	_, err := s.db.Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000; CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)")
+	if err != nil {
+		return err
 	}
-	var version int
-	if e = s.db.QueryRow("SELECT coalesce(max(version),0) FROM schema_migrations").Scan(&version); e != nil {
-		return e
+	history, err := readMigrationHistory(s.db)
+	if err != nil {
+		return err
 	}
-	if version > 1 {
+	version := 0
+	if len(history) > 0 {
+		version = history[len(history)-1]
+	}
+	if version > latestMigrationVersion {
 		return errors.New("database schema is newer than this server")
 	}
-	if version < 1 {
-		tx, e := s.db.Begin()
-		if e != nil {
-			return e
+	if err = validateMigrationHistory(history, version); err != nil {
+		return err
+	}
+	for _, migration := range migrationPlan {
+		if migration.version <= version {
+			continue
 		}
-		defer tx.Rollback()
-		if _, e = tx.Exec(initialMigration); e != nil {
-			return e
+		sqlText, readErr := migrationFiles.ReadFile(migration.file)
+		if readErr != nil {
+			return readErr
 		}
-		if _, e = tx.Exec("INSERT INTO schema_migrations VALUES(1,?)", now()); e != nil {
-			return e
+		tx, beginErr := s.db.Begin()
+		if beginErr != nil {
+			return beginErr
 		}
-		if e = tx.Commit(); e != nil {
-			return e
+		if _, beginErr = tx.Exec(string(sqlText)); beginErr == nil {
+			beginErr = validateSchemaShape(tx, migration.version)
 		}
+		if beginErr == nil {
+			_, beginErr = tx.Exec("INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)", migration.version, now())
+		}
+		if beginErr == nil {
+			beginErr = tx.Commit()
+		} else {
+			_ = tx.Rollback()
+		}
+		if beginErr != nil {
+			return fmt.Errorf("apply migration %03d: %w", migration.version, beginErr)
+		}
+		version = migration.version
+	}
+	if err = validateSupportedSchema(s.db, latestMigrationVersion); err != nil {
+		return fmt.Errorf("validate database schema: %w", err)
 	}
 
 	if s.cfg.AdminPassword != "" {

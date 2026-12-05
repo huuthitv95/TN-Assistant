@@ -25,11 +25,12 @@ FILES = {
     'MODEL_CARD': '302db8a930ffc2b1c2181db26deaf8272116eca2b08b8f80da6375b0a994af7b',
 }
 PHRASES = [
-    ('p00', 'Ti En ơi', True, 'development'),
-    ('p01', 'Tê En ơi', True, 'holdout'),
-    ('p02', 'Tê Nờ ơi', True, 'development'),
-    ('p03', 'Ti En ơi, mở bản đồ', True, 'development'),
-    ('p04', 'Tê Nờ ơi, mở nhạc', True, 'holdout'),
+    ('p00', 'Xin chào Ti En', True, 'development'),
+    ('p01', 'Xin chào Tê Nờ', True, 'development'),
+    ('p02', 'Xin chào Ti En, mở bản đồ', True, 'development'),
+    ('p03', 'Xin chào Tê Nờ, mở bản đồ', True, 'development'),
+    ('p04', 'Xin chào Ti En, tăng âm lượng', True, 'holdout'),
+    ('p05', 'Xin chào Tê Nờ, mở nhạc', True, 'holdout'),
     ('n00', 'Hôm nay trời đẹp quá', False, 'development'),
     ('n01', 'Kiki ơi', False, 'development'),
     ('n02', 'Tên của bạn là gì', False, 'development'),
@@ -50,6 +51,16 @@ PHRASES = [
     ('n17', 'Em ơi, mở nhạc', False, 'holdout'),
     ('n18', 'Tê nờ in tên của tôi', False, 'holdout'),
     ('n19', 'Tôi gọi tên ơi', False, 'holdout'),
+    ('n20', 'Ti En ơi', False, 'holdout'),
+    ('n21', 'Tê Nờ ơi', False, 'holdout'),
+    ('n22', 'Xin chào', False, 'development'),
+    ('n23', 'Tôi vừa nói xin chào Tê Nờ', False, 'holdout'),
+    ('n24', 'Chào bạn, bạn cần tôi giúp gì?', False, 'holdout'),
+    ('n25', 'Vâng, có tôi.', False, 'holdout'),
+    ('n26', 'Bạn cần tôi hỗ trợ gì?', False, 'holdout'),
+    ('n27', 'Xin chào, tôi có thể giúp gì cho bạn?', False, 'holdout'),
+    ('n28', 'Ti En', False, 'holdout'),
+    ('n29', 'Tê Nờ', False, 'holdout'),
 ]
 LENGTH_SCALES = (0.85, 1.0, 1.15)
 
@@ -114,13 +125,13 @@ def generate(directory):
             raise RuntimeError('Generator input hash differs: ' + name)
     if importlib.metadata.version('piper-tts') != '1.3.0':
         raise RuntimeError('Use the pinned QA generator environment')
-    corpus = directory / 'corpus-v1'
+    corpus = directory / 'corpus-v2'
     if corpus.exists():
         manifest = verify_corpus(corpus)
         print(json.dumps({'corpus': str(corpus), 'verified_existing_samples': len(manifest)}))
         return
     corpus.mkdir()
-    wavs = directory / 'source-wav-v1'
+    wavs = directory / 'source-wav-v2'
     wavs.mkdir()
     ffmpeg = Path('C:/Tools/ffmpeg/bin/ffmpeg.exe')
     if not ffmpeg.is_file():
@@ -128,7 +139,7 @@ def generate(directory):
     # A concrete plan is persisted before synthesis or ASR evaluation.
     plan = [{'id': name, 'text': text, 'expected_wake': label, 'split': split}
             for name, text, label, split in PHRASES]
-    (directory / 'plan-v1.json').write_text(json.dumps({
+    (directory / 'plan-v2.json').write_text(json.dumps({
         'phrases': plan, 'length_scales': LENGTH_SCALES, 'created_before_asr_evaluation': True,
         'synthetic_only': True, 'human_acceptance': False,
     }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
@@ -165,13 +176,13 @@ def generate(directory):
         'model_card_dataset_license': 'https://creativecommons.org/licenses/by/4.0/',
         'engine_license': 'GPL-3.0, local QA tool only',
         'manifest_sha256': digest(corpus / 'manifest.json'),
-        'plan_sha256': digest(directory / 'plan-v1.json'),
+        'plan_sha256': digest(directory / 'plan-v2.json'),
         'samples': len(manifest), 'positives': sum(row['expected_wake'] for row in manifest),
         'negatives': sum(not row['expected_wake'] for row in manifest),
         'independent_speaker_count': 1, 'synthetic_only': True,
         'external_provider_calls': 0, 'included_in_apk': False, 'installed_on_vps': False,
     }
-    (directory / 'CORPUS-v1.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
+    (directory / 'CORPUS-v2.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
     verify_corpus(corpus)
     print(json.dumps(metadata), flush=True)
 
@@ -185,7 +196,7 @@ def main():
     elif args.action == 'generate':
         generate(DEFAULT)
     else:
-        print(json.dumps({'verified_samples': len(verify_corpus(DEFAULT / 'corpus-v1'))}))
+        print(json.dumps({'verified_samples': len(verify_corpus(DEFAULT / 'corpus-v2'))}))
 
 
 if __name__ == '__main__':

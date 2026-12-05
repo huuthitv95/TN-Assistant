@@ -34,7 +34,7 @@ func tnCalculatorAnswer(text string) (string, bool) {
 
 func normalizeCalculatorText(text string) string {
 	text = strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(text)), " "))
-	for _, greeting := range []string{"tn ơi, ", "tn ơi ", "tn, ", "tn "} {
+	for _, greeting := range []string{"xin chào tn, ", "xin chào tn ", "xin chào tê nờ, ", "xin chào tê nờ ", "xin chào ti en, ", "xin chào ti en ", "tn ơi, ", "tn ơi ", "tn, ", "tn "} {
 		text = strings.TrimPrefix(text, greeting)
 	}
 	for _, prefix := range []string{"hãy tính giúp tôi ", "tính giúp tôi ", "tính toán ", "tính "} {

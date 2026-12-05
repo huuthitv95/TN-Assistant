@@ -36,8 +36,8 @@ class TnWakeServiceRuntimeTest {
             await("Authenticated home must be ready") { find("CÀI ĐẶT") != null }
             instrumentation.runOnMainSync { find("CÀI ĐẶT")!!.performClick() }
             await("Account details must come from the real VPS") { find("Premium") != null }
-            instrumentation.runOnMainSync { find("TN ơi")!!.performClick() }
-            instrumentation.runOnMainSync { requireNotNull(find("Kích hoạt TN bằng “TN ơi”: Bật")).performClick() }
+            instrumentation.runOnMainSync { find("Xin chào TN")!!.performClick() }
+            instrumentation.runOnMainSync { requireNotNull(find("Kích hoạt TN bằng “Xin chào TN”: Bật")).performClick() }
             await("Actual AudioRecord must start, not just a saved switch; error=${TnWakeService.lastError(context)}", 60000) {
                 TnWakeService.isRecording() && TnWakeService.capturedFrames() > 2
             }

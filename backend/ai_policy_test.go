@@ -17,11 +17,35 @@ type tnAITransport func(*http.Request) (*http.Response, error)
 
 func (f tnAITransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// Tests that replace DefaultTransport remain serial for the fixture's full lifetime.
+var tnDefaultTransportMu sync.Mutex
+
+func tnSwapDefaultTransport(t *testing.T, transport http.RoundTripper) func() {
+	t.Helper()
+	tnDefaultTransportMu.Lock()
+	previous := http.DefaultTransport
+	http.DefaultTransport = transport
+	restored := false
+	restore := func() {
+		if restored {
+			return
+		}
+		restored = true
+		http.DefaultTransport = previous
+		tnDefaultTransportMu.Unlock()
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
+func tnInstallDefaultTransport(t *testing.T, transport http.RoundTripper) {
+	t.Helper()
+	_ = tnSwapDefaultTransport(t, transport)
+}
+
 func tnAIMockTransport(t *testing.T, fn tnAITransport) {
 	t.Helper()
-	previous := http.DefaultTransport
-	http.DefaultTransport = fn
-	t.Cleanup(func() { http.DefaultTransport = previous })
+	tnInstallDefaultTransport(t, fn)
 }
 
 func tnAITestResponse(status int, body string) *http.Response {

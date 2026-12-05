@@ -48,6 +48,11 @@ type aiMessage struct {
 
 var aiIdentifier = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,100}$`)
 
+// Legacy provider callbacks use the provider-issued action-reference grammar,
+// which is wider and longer than request identifiers. Keep this separate so
+// request IDs and other AI identifiers retain their original contract.
+var legacyActionIdentifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
+
 func (s *Server) aiPremium(uid string) bool { return s.premiumFeatures(uid)["ai_assistant"] == true }
 func (s *Server) defaultAIMode(uid string) string {
 	if s.aiPremium(uid) {

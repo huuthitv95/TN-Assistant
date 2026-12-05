@@ -140,10 +140,10 @@ def _read_verified(path, kind, directory=False):
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CORPUS = ROOT / '.runtime/wake192-acoustic/corpus-v1'
+CORPUS = ROOT / '.runtime/wake192-acoustic/corpus-v2'
 PACKAGE = 'vn.tn.assistant.preview'
 CC0_SOURCES = Path(__file__).with_name('wake_cc0_negative.json')
-SYNTHETIC_MANIFEST_SHA256 = 'e39e1b5b1db889a663fc5b00bbb296a8f5d1e20ba1766afdfa6b440d35d01b5e'
+SYNTHETIC_MANIFEST_SHA256 = 'ff3c7f6bb2328865eacd44fa561fa296c0552c0a359840ba351f1f408362fa64'
 
 
 def digest(path):
@@ -159,13 +159,13 @@ def verified_files(corpus):
     if hashlib.sha256(manifest_bytes).hexdigest() != SYNTHETIC_MANIFEST_SHA256:
         raise RuntimeError('Synthetic manifest differs from the pinned canonical manifest')
     rows = json.loads(manifest_bytes.decode('utf-8'))
-    if len(rows) != 75:
-        raise RuntimeError('Expected the pinned 75-sample wake corpus')
-    expected_names = [f'p{index:02d}-r{repeat}.pcm' for index in range(5) for repeat in range(3)]
-    expected_names += [f'n{index:02d}-r{repeat}.pcm' for index in range(20) for repeat in range(3)]
+    if len(rows) != 108:
+        raise RuntimeError('Expected the pinned 108-sample wake corpus')
+    expected_names = [f'p{index:02d}-r{repeat}.pcm' for index in range(6) for repeat in range(3)]
+    expected_names += [f'n{index:02d}-r{repeat}.pcm' for index in range(30) for repeat in range(3)]
     if [row.get('file') for row in rows] != expected_names:
         raise RuntimeError('Synthetic manifest filename/order differs from canonical sample set')
-    if [row.get('expected_wake') for row in rows] != [True] * 15 + [False] * 60:
+    if [row.get('expected_wake') for row in rows] != [True] * 18 + [False] * 90:
         raise RuntimeError('Synthetic manifest labels differ from canonical sample set')
     files = [('manifest.json', manifest_bytes)]
     seen = set()
@@ -338,7 +338,12 @@ def main():
                         help='Absolute FFmpeg executable used for CC0 conversion')
     parser.add_argument('--cc0-negative', action='store_true',
                         help='Download CC0 Vietnamese speech and car ambience; run with -e tnWakeCorpus cc0-negative')
+    parser.add_argument('--package', default=PACKAGE,
+                        help='Installed TN Assistant package that owns the private corpus directory')
     args = parser.parse_args()
+    package = args.package
+    if not re.fullmatch(r'vn\.tn\.assistant(?:\.preview|\.debug)?', package):
+        parser.error('--package must identify a TN Assistant debug or Preview package')
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('--serial must identify an Android SDK emulator')
     if args.cc0_negative and not args.ffmpeg:
@@ -357,13 +362,13 @@ def main():
         raise RuntimeError('The selected emulator is not online')
     if adb('shell', 'getprop', 'ro.hardware').strip() not in (b'ranchu', b'goldfish'):
         raise RuntimeError('The selected device is not an Android SDK emulator')
-    if not adb('shell', 'pm', 'path', PACKAGE).startswith(b'package:'):
+    if not adb('shell', 'pm', 'path', package).startswith(b'package:'):
         raise RuntimeError('TN Assistant Preview is not installed on the selected emulator')
 
-    folder = 'files/tn-wake-cc0-negative' if args.cc0_negative else 'files/tn-wake-test'
+    folder = 'files/tn-wake-cc0-negative' if args.cc0_negative else 'files/tn-wake-xin-chao-v2'
     # Android 10 toybox tar restores numeric owners, even when run as the app.
-    uid = int(adb('shell', 'run-as', PACKAGE, 'id', '-u'))
-    gid = int(adb('shell', 'run-as', PACKAGE, 'id', '-g'))
+    uid = int(adb('shell', 'run-as', package, 'id', '-u'))
+    gid = int(adb('shell', 'run-as', package, 'id', '-g'))
     with tempfile.TemporaryDirectory() as temporary:
         if args.cc0_negative:
             ffmpeg, ffmpeg_version, ffmpeg_sha256 = ffmpeg_identity(args.ffmpeg, temporary)
@@ -421,18 +426,18 @@ rm "$stage/input.tar"
 mv -n -- "$payload" "$base/"
 test ! -e "$payload"
 '''
-        command = 'run-as ' + shlex.quote(PACKAGE) + ' sh -c ' + shlex.quote(shell_script)
+        command = 'run-as ' + shlex.quote(package) + ' sh -c ' + shlex.quote(shell_script)
         # Windows adb shell may truncate binary stdin at Ctrl-Z.
         adb('shell', '-T', command, data=base64.b64encode(archive.getvalue()))
         total_bytes = sum(len(payload) for _, payload in files)
         for name, payload in files:
-            installed = adb('exec-out', 'run-as', PACKAGE, 'cat', folder + '/' + name)
+            installed = adb('exec-out', 'run-as', package, 'cat', folder + '/' + name)
             if installed != payload:
                 raise RuntimeError('Installed corpus differs: ' + name)
 
     print(json.dumps({
         'serial': args.serial,
-        'package': PACKAGE,
+        'package': package,
         'samples': len(files) - 1,
         'bytes': total_bytes,
         'corpus': 'cc0-negative' if args.cc0_negative else 'synthetic',

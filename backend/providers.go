@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/coder/websocket"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,7 +49,7 @@ func (p Provider) userID() string {
 
 func (p Provider) configured(kind string) bool {
 	if kind == "zalo" {
-		return p.Mode == "generic" && str(p.Options, "app_id") != "" && str(p.Options, "redirect_uri") != "" && p.SecretEnv != "" && os.Getenv(p.SecretEnv) != ""
+		return p.Mode == "generic" && strings.TrimSpace(str(p.Options, "app_id")) != "" && str(p.Options, "redirect_uri") != "" && p.SecretEnv != "" && os.Getenv(p.SecretEnv) != ""
 	}
 	if (kind == "driving" || kind == "action_log" || kind == "welcome") && p.Mode != "legacy_tn" {
 		return false
@@ -98,6 +101,124 @@ func (p Provider) configured(kind string) bool {
 	}
 	return true
 }
+func decodeProviderConfig(b []byte) (Providers, error) {
+	var rawConfig Object
+	if json.Unmarshal(b, &rawConfig) != nil || rawConfig == nil {
+		return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Invalid provider configuration JSON")
+	}
+	if rejectSecrets(rawConfig) {
+		return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Provider configuration must use credential environment references, never literal secrets")
+	}
+	for _, rawProvider := range rawConfig {
+		item, ok := rawProvider.(map[string]any)
+		if !ok {
+			return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Provider configuration entries must be objects")
+		}
+		if validateProviderObject(item) != nil {
+			return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Invalid provider configuration")
+		}
+	}
+	var providers Providers
+	if json.Unmarshal(b, &providers) != nil || providers == nil {
+		return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Invalid provider configuration JSON")
+	}
+	return providers, nil
+}
+
+// validateProviderEndpoint is shared by persisted/file loading and admin writes.
+// Empty endpoints remain valid because configured() supplies the existing
+// missing-provider behavior for example and partially configured records.
+func validateProviderEndpoint(endpoint string) bool {
+	if endpoint == "" {
+		return true
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme == "https" || u.Scheme == "wss" {
+		return true
+	}
+	return (u.Scheme == "http" || u.Scheme == "ws") && providerLocalHost(u.Hostname())
+}
+
+func validProviderEnvReference(reference string, allowEmpty bool) bool {
+	if reference == "" {
+		return allowEmpty
+	}
+	if reference[0] != '_' && (reference[0] < 'A' || reference[0] > 'Z') && (reference[0] < 'a' || reference[0] > 'z') {
+		return false
+	}
+	for _, r := range reference[1:] {
+		if r != '_' && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func validateProviderObject(item map[string]any) error {
+	for _, key := range []string{"url", "stream_url"} {
+		if value, present := item[key]; present {
+			endpoint, ok := value.(string)
+			if !ok || !validateProviderEndpoint(endpoint) {
+				return errors.New("endpoint")
+			}
+		}
+	}
+	for _, key := range []string{"token_env", "device_token_env", "api_key_env", "secret_env", "uid_env"} {
+		if value, present := item[key]; present {
+			reference, ok := value.(string)
+			if !ok || !validProviderEnvReference(reference, true) {
+				return errors.New("environment reference")
+			}
+		}
+	}
+	if raw, present := item["header_env"]; present {
+		headers, ok := raw.(map[string]any)
+		if !ok {
+			return errors.New("header environment")
+		}
+		for name, rawReference := range headers {
+			reference, ok := rawReference.(string)
+			if name == "" || !ok || !validProviderEnvReference(reference, false) {
+				return errors.New("header environment")
+			}
+		}
+	}
+	if rawOptions, present := item["options"]; present {
+		options, ok := rawOptions.(map[string]any)
+		if !ok {
+			return errors.New("options")
+		}
+		for _, key := range []string{"device_id_env", "http_uid_env", "http_token_env"} {
+			if value, exists := options[key]; exists {
+				reference, valid := value.(string)
+				if !valid || !validProviderEnvReference(reference, true) {
+					return errors.New("option environment reference")
+				}
+			}
+		}
+		if rawFields, exists := options["form_fields"]; exists {
+			fields, valid := rawFields.(map[string]any)
+			if !valid {
+				return errors.New("form fields")
+			}
+			for name, value := range fields {
+				if name == "" || strings.ContainsAny(name, "\r\n\x00") {
+					return errors.New("form fields")
+				}
+				switch value.(type) {
+				case nil, string, bool, float64:
+				default:
+					return errors.New("form fields")
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Server) providers() (Providers, error) {
 	p := Providers{}
 	if s.cfg.ProviderFile != "" {
@@ -105,19 +226,23 @@ func (s *Server) providers() (Providers, error) {
 		if e != nil {
 			return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Cannot read provider configuration file")
 		}
-		var rawConfig Object
-		if json.Unmarshal(b, &rawConfig) != nil || rejectSecrets(rawConfig) {
-			return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Provider file must use credential environment references, never literal secrets")
-		}
-		if e = json.Unmarshal(b, &p); e != nil {
-			return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Invalid provider configuration JSON")
+		p, e = decodeProviderConfig(b)
+		if e != nil {
+			return nil, e
 		}
 	} else {
 		m, e := s.record("config", "providers")
-		if e == nil {
+		if e != nil {
+			if !errors.Is(e, sql.ErrNoRows) {
+				return nil, problem(503, "PROVIDER_CONFIG_INVALID", "Invalid persisted provider configuration")
+			}
+		} else {
 			delete(m, "id")
 			b, _ := json.Marshal(m)
-			json.Unmarshal(b, &p)
+			p, e = decodeProviderConfig(b)
+			if e != nil {
+				return nil, e
+			}
 		}
 	}
 	// Existing persisted provider files/databases are upgraded in memory before use.
@@ -141,31 +266,133 @@ func (p Providers) redacted() Object {
 		b, _ := json.Marshal(v)
 		var m Object
 		json.Unmarshal(b, &m)
+		redactProviderFormFields(m)
 		m["configured"] = v.configured(k)
 		out[k] = m
 	}
 	return out
 }
+
+const providerRedactedValue = "[REDACTED]"
+
+// Form fields are a legacy protocol escape hatch and therefore remain
+// persisted and forwarded unchanged. Only the administrative read projection
+// masks fields whose names can carry credentials or protocol authentication.
+func redactProviderFormFields(provider Object) {
+	options, ok := provider["options"].(map[string]any)
+	if !ok {
+		return
+	}
+	fields, ok := options["form_fields"].(map[string]any)
+	if !ok {
+		return
+	}
+	for key, value := range fields {
+		normalized := normalizeProviderKey(key)
+		if nonEmptyProviderValue(value) && (providerCredentialKey(normalized) || providerProtocolCredentialKey(normalized) || normalized == "header" || providerEnvironmentReferenceKey(normalized) || strings.HasSuffix(normalized, "env")) {
+			fields[key] = providerRedactedValue
+		}
+	}
+}
 func rejectSecrets(v any) bool {
+	return rejectSecretsAt(v, false)
+}
+
+func rejectSecretsAt(v any, inFormFields bool) bool {
+	return rejectSecretsAtPath(v, inFormFields, false, false)
+}
+
+func rejectSecretsAtPath(v any, inFormFields bool, inOptions bool, allowLegacyProtocol bool) bool {
 	switch m := v.(type) {
 	case map[string]any:
+		legacyProtocol := allowLegacyProtocol || strings.EqualFold(str(m, "mode"), "legacy_tn")
 		for k, x := range m {
-			lower := strings.ToLower(k)
-			if lower == "secret" || lower == "secretkey" || lower == "secret_key" || lower == "password" || lower == "token" || lower == "device_token" || lower == "access_token" || lower == "apikey" || lower == "api_key" || lower == "authorization" || lower == "authheader" || lower == "headers" {
+			normalized := normalizeProviderKey(k)
+			if providerEnvironmentReferenceKey(k) && !inFormFields {
+				continue
+			}
+			if !inFormFields && providerCredentialKey(normalized) && nonEmptyProviderValue(x) {
 				return true
 			}
-			if rejectSecrets(x) {
+			if !inFormFields && providerProtocolCredentialKey(normalized) && nonEmptyProviderValue(x) {
+				return true
+			}
+			if inFormFields && !isProviderMapOrArray(x) && nonEmptyProviderValue(x) &&
+				(providerCredentialKey(normalized) || (!legacyProtocol && providerProtocolCredentialKey(normalized)) || normalized == "header" || (!legacyProtocol && (providerEnvironmentReferenceKey(normalized) || strings.HasSuffix(normalized, "env")))) {
+				return true
+			}
+			childFormFields := (inOptions && k == "form_fields") || (inFormFields && !isProviderMapOrArray(x))
+			childOptions := k == "options"
+			// Exempt only direct scalar form fields. Nested objects and arrays
+			// must be scanned with the normal credential-key rules.
+			if rejectSecretsAtPath(x, childFormFields, childOptions, legacyProtocol) {
 				return true
 			}
 		}
 	case []any:
 		for _, x := range m {
-			if rejectSecrets(x) {
+			if rejectSecretsAtPath(x, false, false, allowLegacyProtocol) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func isProviderMapOrArray(value any) bool {
+	switch value.(type) {
+	case map[string]any, []any:
+		return true
+	default:
+		return false
+	}
+}
+
+func providerEnvironmentReferenceKey(key string) bool {
+	switch normalizeProviderKey(key) {
+	case "tokenenv", "devicetokenenv", "apikeyenv", "secretenv", "uidenv", "headerenv", "deviceidenv", "httpuidenv", "httptokenenv":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeProviderKey(key string) string {
+	var normalized strings.Builder
+	for _, r := range strings.ToLower(key) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			normalized.WriteRune(r)
+		}
+	}
+	return normalized.String()
+}
+
+func providerCredentialKey(key string) bool {
+	switch key {
+	case "secret", "secretkey", "password", "clientsecret", "privatekey", "credential", "credentials", "apikey", "accesstoken", "refreshtoken", "authorization", "authheader", "apitoken":
+		return true
+	default:
+		return false
+	}
+}
+
+func providerProtocolCredentialKey(key string) bool {
+	return key == "token" || key == "devicetoken" || key == "headers"
+}
+
+func nonEmptyProviderValue(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(value) != ""
+	case map[string]any:
+		return len(value) > 0
+	case []any:
+		return len(value) > 0
+	default:
+		return true
+	}
 }
 func (s *Server) saveProviders(m Object) error {
 	if s.cfg.ProviderFile != "" {
@@ -185,6 +412,9 @@ func (s *Server) saveProviders(m Object) error {
 			return problem(400, "INVALID_PROVIDER", "Provider must be object")
 		}
 		delete(item, "configured")
+		if validateProviderObject(item) != nil {
+			return problem(400, "INVALID_PROVIDER", "Invalid provider configuration")
+		}
 		mode := str(item, "mode")
 		if mode != "legacy_tn" && mode != "generic" {
 			return problem(400, "INVALID_PROVIDER_MODE", "mode must be legacy_tn or generic")
@@ -196,7 +426,7 @@ func (s *Server) saveProviders(m Object) error {
 				if e != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "wss" && !(u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost")) {
 					return problem(400, "INVALID_ENDPOINT", "Use HTTPS/WSS provider endpoints; localhost HTTP/WS allowed for fixtures")
 				}
-				if u.RawQuery != "" {
+				if u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 					return problem(400, "ENDPOINT_QUERY_REJECTED", "Configure parameters separately to avoid persisting credential-bearing URLs")
 				}
 			}
@@ -233,9 +463,6 @@ func (p Provider) headers() http.Header {
 	}
 	return h
 }
-func client() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
-}
 func providerRequest(ctx context.Context, p Provider, contentType string, data []byte) ([]byte, string, error) {
 	req, e := http.NewRequestWithContext(ctx, "POST", p.URL, bytes.NewReader(data))
 	if e != nil {
@@ -254,9 +481,13 @@ func providerRequest(ctx context.Context, p Provider, contentType string, data [
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, "", problem(502, "PROVIDER_HTTP_ERROR", fmt.Sprintf("Provider returned HTTP %d", res.StatusCode))
 	}
-	raw, e := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	const maxProviderResponseBytes = 8 << 20
+	raw, e := io.ReadAll(io.LimitReader(res.Body, maxProviderResponseBytes+1))
 	if e != nil {
 		return nil, "", problem(502, "PROVIDER_INVALID_RESPONSE", "Cannot read provider response")
+	}
+	if len(raw) > maxProviderResponseBytes {
+		return nil, "", problem(502, "PROVIDER_INVALID_RESPONSE", "Provider response is too large")
 	}
 	return raw, res.Header.Get("Content-Type"), nil
 }
@@ -284,7 +515,7 @@ func legacyNLUSessionRecordID(principal *Principal, conversation string, p Provi
 
 func (s *Server) commandAssistant(r *http.Request, principal *Principal, m Object) (Object, error) {
 	if s.independentRuntime() {
-		return s.tnCommandAssistant(str(m, "text"))
+		return s.tnCommandAssistant(m)
 	}
 	text := str(m, "text")
 	if text == "" || len(text) > 16000 {
@@ -308,7 +539,11 @@ func (s *Server) commandAssistant(r *http.Request, principal *Principal, m Objec
 		form.Set("event", jsonText(Object{"event": "MessageInput", "payload": Object{"message": text}}))
 		if extra, ok := p.Options["form_fields"].(map[string]any); ok {
 			for key, value := range extra {
-				form.Set(key, fmt.Sprint(value))
+				converted, ok := legacyFormValue(value)
+				if !ok {
+					return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Unsupported legacy form field value")
+				}
+				form.Set(key, converted)
 			}
 		}
 		// Configured defaults must not override the authenticated client's
@@ -323,7 +558,11 @@ func (s *Server) commandAssistant(r *http.Request, principal *Principal, m Objec
 						form.Set(key, jsonText(value))
 					}
 				} else {
-					form.Set(key, fmt.Sprint(value))
+					converted, ok := legacyFormValue(value)
+					if !ok {
+						return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Unsupported legacy form field value")
+					}
+					form.Set(key, converted)
 				}
 			}
 		}
@@ -386,18 +625,41 @@ func (s *Server) commandAssistant(r *http.Request, principal *Principal, m Objec
 	}
 	return out, nil
 }
-func normalizeNLU(m Object, mode string) (Object, error) {
-	if mode == "legacy_tn" {
-		if _, ok := m["code"]; !ok || integer(m, "code", -1) != 0 {
-			return nil, problem(502, "PROVIDER_REJECTED", "Provider NLU response code is not zero")
+func legacyFormValue(value any) (string, bool) {
+	switch value := value.(type) {
+	case nil:
+		return "", true
+	case string:
+		return value, true
+	case bool:
+		return strconv.FormatBool(value), true
+	case float64:
+		if value != value || value > 1.7976931348623157e308 || value < -1.7976931348623157e308 {
+			return "", false
 		}
+		return strconv.FormatFloat(value, 'g', -1, 64), true
+	default:
+		return "", false
+	}
+}
+
+var nluActionReference = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(\|(success|fail))?$`)
+
+func normalizeNLU(m Object, mode string) (Object, error) {
+	if mode == "generic" {
+		if err := rejectGenericNLUActionIDs(m); err != nil {
+			return nil, err
+		}
+	}
+	if mode == "legacy_tn" && (m["code"] == nil || integer(m, "code", -1) != 0) {
+		return nil, problem(502, "PROVIDER_REJECTED", "Provider NLU response code is not zero")
 	}
 	values, ok := m["directives"].([]any)
 	if !ok {
 		return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "NLU response lacks ordered directives array")
 	}
 	out := []Object{}
-	utterance := str(m, "utterance")
+	utterance := boundedText(m["utterance"], 16000)
 	for _, value := range values {
 		d, ok := value.(map[string]any)
 		if !ok {
@@ -407,40 +669,306 @@ func normalizeNLU(m Object, mode string) (Object, error) {
 		if mode == "legacy_tn" && str(d, "action_code") != "" {
 			typ = str(d, "action_code")
 		}
-		if typ == "" {
-			return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Directive type required")
+		if !allowedNLUActionType(typ) {
+			return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Unsupported NLU directive type")
 		}
-		payload := d
-		if mode == "generic" || (mode == "legacy_tn" && str(d, "action_code") != "") {
-			if nested, ok := d["payload"].(map[string]any); ok {
-				payload = Object{}
-				for key, item := range nested {
-					payload[key] = item
-				}
-				if mode == "legacy_tn" {
-					for _, key := range []string{"action_id", "required", "mode"} {
-						if item, present := d[key]; present {
-							payload[key] = item
-						}
-					}
-				}
+		if mode == "legacy_tn" {
+			if err := validateLegacyNLUActionIDs(d); err != nil {
+				return nil, err
 			}
+		}
+		payload, err := projectNLUPayload(typ, d)
+		if err != nil {
+			return nil, err
+		}
+		if mode == "legacy_tn" {
+			if actionID, present := d["action_id"]; present {
+				value, valid := actionID.(string)
+				if !valid || !legacyActionIdentifier.MatchString(value) {
+					return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Invalid legacy NLU action identifier")
+				}
+				payload["action_id"] = value
+			}
+		}
+		if req, present := d["required"]; present {
+			clean, valid := projectRequired(req)
+			if !valid {
+				return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Invalid NLU directive requirements")
+			}
+			payload["required"] = clean
+		}
+		if !hasDirectiveContent(payload) {
+			return nil, problem(502, "PROVIDER_EMPTY_RESPONSE", "NLU returned a directive without speech or executable action data")
 		}
 		out = append(out, Object{"type": typ, "payload": payload})
-		if utterance == "" && !hasDirectiveRequirements(payload) && !hasDirectiveRequirements(d) && (typ == "Speech" || typ == "TextToSpeech" || typ == "SpeechSynthesizer" || typ == "SpeechSynthesizerOffline") {
-			utterance = str(payload, "utter_text")
-			if utterance == "" {
-				utterance = str(payload, "text")
-			}
-			if utterance == "" {
-				utterance = str(payload, "speech")
+		if utterance == "" && !hasDirectiveRequirements(payload) && isSpeechDirective(typ) {
+			for _, key := range []string{"utter_text", "text", "speech"} {
+				if text := boundedText(payload[key], 16000); text != "" {
+					utterance = text
+					break
+				}
 			}
 		}
 	}
-	if mode == "legacy_tn" && len(out) == 0 && strings.TrimSpace(utterance) == "" {
+	if len(out) == 0 && strings.TrimSpace(utterance) == "" {
 		return nil, problem(502, "PROVIDER_EMPTY_RESPONSE", "NLU returned no speech or actions; retry later")
 	}
-	return Object{"utterance": utterance, "directives": out, "provider_raw": m}, nil
+	return Object{"utterance": utterance, "directives": out}, nil
+}
+
+var allowedNLUActions = map[string]bool{
+	"SpeechSynthesizer": true, "Speech": true, "TextToSpeech": true, "SpeechSynthesizerOffline": true, "Volume": true,
+	"MapDirection": true, "MapDirectionGGParser": true, "MapDirectionOpenApp": true, "OpenApp": true,
+	"PhoneCall": true, "PlayMusicApp": true, "PlayRadioApp": true, "PlayTVApp": true, "PlayVideoApp": true,
+	"YouTube": true, "PlayerMP3": true, "PlayerVolume": true, "Alerts": true, "Delay": true,
+	"CheckTrafficViolation": true, "SpeedLimitControl": true, "CompoundCommand": true, "CallApi": true,
+}
+
+func allowedNLUActionType(typ string) bool { return allowedNLUActions[typ] }
+func isSpeechDirective(typ string) bool {
+	return typ == "Speech" || typ == "TextToSpeech" || typ == "SpeechSynthesizer" || typ == "SpeechSynthesizerOffline"
+}
+func boundedText(value any, max int) string {
+	text, ok := value.(string)
+	if !ok || len(text) > max {
+		return ""
+	}
+	return text
+}
+
+func projectRequired(value any) ([]string, bool) {
+	items, ok := value.([]any)
+	if !ok || len(items) > 100 {
+		return nil, false
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		text, ok := item.(string)
+		if !ok || !nluActionReference.MatchString(text) {
+			return nil, false
+		}
+		out = append(out, text)
+	}
+	return out, true
+}
+
+func rejectGenericNLUActionIDs(value any) error {
+	var walk func(any) error
+	walk = func(current any) error {
+		switch item := current.(type) {
+		case map[string]any:
+			for key, child := range item {
+				if key == "action_id" {
+					return problem(502, "PROVIDER_INVALID_RESPONSE", "Generic NLU responses cannot contain action identifiers")
+				}
+				if err := walk(child); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, child := range item {
+				if err := walk(child); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(value)
+}
+
+func validateLegacyNLUActionIDs(value any) error {
+	var walk func(any) error
+	walk = func(current any) error {
+		switch item := current.(type) {
+		case map[string]any:
+			for key, child := range item {
+				if key == "action_id" {
+					text, ok := child.(string)
+					if !ok || !legacyActionIdentifier.MatchString(text) {
+						return problem(502, "PROVIDER_INVALID_RESPONSE", "Invalid legacy NLU action identifier")
+					}
+				}
+				if err := walk(child); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, child := range item {
+				if err := walk(child); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(value)
+}
+
+func projectNLUPayload(typ string, directive map[string]any) (Object, error) {
+	input, ok := directive["payload"].(map[string]any)
+	if !ok {
+		input = directive
+	}
+	if err := rejectNLUFieldsOutsideAction(typ, input); err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{"required": true, "action_id": true}
+	for _, key := range nluPayloadKeys(typ) {
+		keys[key] = true
+	}
+	out := Object{}
+	for key := range keys {
+		if value, present := input[key]; present {
+			if !projectNLUValue(out, key, value) {
+				return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Invalid NLU directive payload")
+			}
+		}
+	}
+	return out, nil
+}
+
+func rejectNLUFieldsOutsideAction(typ string, input map[string]any) error {
+	allowed := map[string]bool{}
+	for _, key := range nluPayloadKeys(typ) {
+		allowed[key] = true
+	}
+	for key := range input {
+		if key == "required" || key == "action_id" || allowed[key] {
+			continue
+		}
+		return problem(502, "PROVIDER_INVALID_RESPONSE", "NLU directive field is not valid for this action")
+	}
+	return nil
+}
+
+func nluPayloadKeys(typ string) []string {
+	common := []string{"utter_text", "text", "speech", "url", "query", "package_name", "phone_number", "contact_name", "command", "operator", "adjust_level", "adjust_percentage", "volume", "value", "duration", "delay", "registrationNumber", "queryEnabled", "map", "data", "nested", "type", "date", "time", "repeat", "task", "message", "app", "media_type", "song", "artist", "album", "video", "channel", "items", "nearby", "echo", "searchLocationRequest", "ggParserApiRequest", "status_case", "private"}
+	// These fields describe the callback transport, not a device directive.
+	// Keep them available only to the one action that owns that protocol.
+	if typ == "CallApi" {
+		common = append(common, "pathUrl", "wait_result", "timeout", "payload", "options")
+	}
+	if typ == "CompoundCommand" {
+		common = append(common, "execute_apps", "options")
+	}
+	return common
+}
+
+var allowedNLUNestedKeys = func() map[string]bool {
+	keys := map[string]bool{"required": true, "enabled": true, "lat": true, "lon": true, "name": true, "address": true, "fullAddress": true, "is_closed": true, "rating": true, "message": true}
+	for _, key := range nluPayloadKeys("") {
+		keys[key] = true
+	}
+	for _, key := range []string{"pathUrl", "wait_result", "timeout", "payload", "options", "execute_apps"} {
+		keys[key] = true
+	}
+	return keys
+}()
+
+func projectNLUValue(out Object, key string, value any) bool {
+	if key == "required" {
+		clean, valid := projectRequired(value)
+		if !valid {
+			return false
+		}
+		out[key] = clean
+		return true
+	}
+	switch value := value.(type) {
+	case string:
+		if len(value) > 4096 {
+			return false
+		}
+		out[key] = value
+	case bool:
+		out[key] = value
+	case float64:
+		if value != value || value < -1e9 || value > 1e9 {
+			return false
+		}
+		out[key] = value
+	case []any:
+		if len(value) > 100 {
+			return false
+		}
+		items := make([]any, 0, len(value))
+		for _, item := range value {
+			clean := Object{}
+			if object, ok := item.(map[string]any); ok {
+				for childKey, child := range object {
+					if !allowedNLUNestedKeys[childKey] || !projectNLUValue(clean, childKey, child) {
+						return false
+					}
+				}
+				items = append(items, clean)
+			} else if text, ok := item.(string); ok && len(text) <= 4096 {
+				items = append(items, text)
+			} else if number, ok := item.(float64); ok && number == number && number >= -1e9 && number <= 1e9 {
+				items = append(items, number)
+			} else {
+				return false
+			}
+		}
+		out[key] = items
+	case map[string]any:
+		if key != "payload" && key != "data" && key != "map" && key != "nested" && key != "options" && key != "searchLocationRequest" && key != "ggParserApiRequest" {
+			return false
+		}
+		if len(jsonText(value)) > 32768 {
+			return false
+		}
+		clean := Object{}
+		for childKey, child := range value {
+			if !allowedNLUNestedKeys[childKey] || !projectNLUValue(clean, childKey, child) {
+				return false
+			}
+		}
+		out[key] = clean
+	default:
+		return false
+	}
+	return true
+}
+
+func hasDirectiveContent(payload Object) bool {
+	for key, value := range payload {
+		if key == "required" || key == "action_id" {
+			continue
+		}
+		if hasNLUValueContent(value) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNLUValueContent(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return strings.TrimSpace(value) != ""
+	case bool, float64:
+		return true
+	case []any:
+		for _, item := range value {
+			if hasNLUValueContent(item) {
+				return true
+			}
+		}
+	case []string:
+		for _, item := range value {
+			if strings.TrimSpace(item) != "" {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, item := range value {
+			if hasNLUValueContent(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasDirectiveRequirements(payload Object) bool {
@@ -649,7 +1177,9 @@ func (s *Server) tts(w http.ResponseWriter, r *http.Request, principal *Principa
 			}
 			return s.storeTTSAudio(w, principal, audio, "audio/mpeg", start)
 		}
-		out = Object{"url": str(nested, "url"), "mime_type": "application/vnd.apple.mpegurl", "provider_raw": out}
+		out = Object{"url": str(nested, "url"), "mime_type": "application/vnd.apple.mpegurl"}
+	} else {
+		out = Object{"url": str(out, "url"), "mime_type": str(out, "mime_type")}
 	}
 	if str(out, "url") == "" {
 		return problem(502, "PROVIDER_INVALID_RESPONSE", "TTS response lacks url")
@@ -868,6 +1398,38 @@ func transcript(m Object) string {
 	}
 	return ""
 }
+func normalizeWakeWordResponse(input Object) (Object, error) {
+	detected, ok := input["detected"].(bool)
+	if !ok {
+		return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Wake-word response requires boolean detected")
+	}
+	out := Object{"detected": detected}
+	if value, present := input["score"]; present {
+		number, ok := value.(float64)
+		if !ok || number != number || number < 0 || number > 1 {
+			return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Wake-word score is invalid")
+		}
+		out["score"] = number
+	}
+	for _, key := range []string{"wake_word", "request_id"} {
+		if value, present := input[key]; present {
+			text, ok := value.(string)
+			if !ok || len(text) > 256 {
+				return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Wake-word response field is invalid")
+			}
+			out[key] = text
+		}
+	}
+	if value, present := input["provider_latency_ms"]; present {
+		number, ok := value.(float64)
+		if !ok || number < 0 || number > 600000 || number != float64(int64(number)) {
+			return nil, problem(502, "PROVIDER_INVALID_RESPONSE", "Wake-word latency is invalid")
+		}
+		out["provider_latency_ms"] = int64(number)
+	}
+	return out, nil
+}
+
 func (s *Server) remoteWakeWord(w http.ResponseWriter, r *http.Request) error {
 	if s.independentRuntime() {
 		return problem(503, "WAKE_DETECTION_NOT_READY", "On-device TN wake-word model has not passed validation")
@@ -891,7 +1453,11 @@ func (s *Server) remoteWakeWord(w http.ResponseWriter, r *http.Request) error {
 	if json.Unmarshal(raw, &out) != nil {
 		return problem(502, "PROVIDER_INVALID_RESPONSE", "Wake-word provider response must be JSON")
 	}
-	send(w, 200, out)
+	projected, e := normalizeWakeWordResponse(out)
+	if e != nil {
+		return e
+	}
+	send(w, 200, projected)
 	return nil
 }
 func (s *Server) zaloStart(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -1063,11 +1629,24 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) error {
 				if text == "" {
 					continue
 				}
-				event = Object{"type": kind, "text": text, "request_id": str(event, "id"), "provider_raw": event}
+				event = Object{"type": kind, "text": text, "request_id": str(event, "id")}
 			}
 			kind := str(event, "type")
 			if kind != "partial" && kind != "final" && kind != "error" {
 				continue
+			}
+			if p.Mode == "generic" {
+				sanitized := Object{"type": kind}
+				if text := str(event, "text"); text != "" {
+					sanitized["text"] = text
+				}
+				if requestID := str(event, "request_id"); requestID != "" {
+					sanitized["request_id"] = requestID
+				}
+				if rawError, ok := event["error"].(map[string]any); ok {
+					sanitized["error"] = Object{"code": str(rawError, "code"), "message": str(rawError, "message")}
+				}
+				event = sanitized
 			}
 			if e = write(event); e != nil {
 				errCh <- e

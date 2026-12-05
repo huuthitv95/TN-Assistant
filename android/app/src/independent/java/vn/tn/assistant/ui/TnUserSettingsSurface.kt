@@ -17,6 +17,9 @@ import androidx.core.view.OneShotPreDrawListener
 import org.json.JSONObject
 import vn.tn.assistant.BuildConfig
 import vn.tn.assistant.R
+import vn.tn.assistant.api.TnCapabilitySnapshot
+import vn.tn.assistant.api.TnSavedAddress
+import vn.tn.assistant.api.TnNewsSource
 import vn.tn.assistant.TnMediaAccessService
 import kotlin.math.roundToInt
 
@@ -91,6 +94,7 @@ class TnUserSettingsSurface(
     private var roadDialog: TnRoadDialog? = null
     private var accountName = "Đang tải tài khoản…"
     private var premium: Boolean? = null
+    private var addressBookAvailable = false
     private var wakeWordAvailable = false
     private var administrator = false
     private var accountError: String? = null
@@ -161,6 +165,10 @@ class TnUserSettingsSurface(
         // The badge represents the server's full account plan, not an arbitrary
         // partial feature grant. Individual controls use their own feature bit.
         premium = administrator || localPremium || response.optJSONObject("account_plan")?.optString("kind") == "premium"
+        // Address creation is gated by its feature grant, not by a broad local
+        // Premium badge. The server's premium_features map is authoritative;
+        // administrator accounts are granted all TN capabilities server-side.
+        addressBookAvailable = administrator || features?.optBoolean("address_book") == true
         wakeAccountEnabled = prefs.getBoolean("wake_word_enabled", false)
         accountError = null
         refresh()
@@ -191,7 +199,7 @@ class TnUserSettingsSurface(
         when (state.getString("detail")) {
             "Tiện ích nổi" -> floating()
             "Cảnh báo giao thông" -> traffic()
-            "TN ơi" -> wake()
+            "Xin chào TN" -> wake()
             "Mục đích sử dụng dữ liệu" -> privacy()
             "Tài khoản" -> accountDetails()
             "Thông tin tài khoản" -> planDetails()
@@ -207,7 +215,7 @@ class TnUserSettingsSurface(
             null -> root(selected, false)
             "Tiện ích nổi" -> floating()
             "Cảnh báo giao thông" -> traffic()
-            "TN ơi" -> wake()
+            "Xin chào TN" -> wake()
             "Mục đích sử dụng dữ liệu" -> privacy()
             "Tài khoản" -> accountDetails()
             "Thông tin tài khoản" -> planDetails()
@@ -312,17 +320,22 @@ class TnUserSettingsSurface(
                     floatingPermissionWarning(section, notification, overlay)
                     row(section, "Cảnh báo giao thông", modeLabel(), prefs.getBoolean("floating_enabled", false), rootUtility = true, badge = R.drawable.tn_settings_feature_premium) { traffic() }
                     if (!prefs.getBoolean("floating_enabled", false)) warning(section, "Tính năng chỉ hỗ trợ khi Tiện ích nổi được bật")
-                    row(section, "TN ơi", if (prefs.getBoolean("wake_word_enabled", false)) "Bật" else "Tắt", rootUtility = true, badge = R.drawable.tn_settings_badge_beta) { wake() }
+                    row(section, "Xin chào TN", if (prefs.getBoolean("wake_word_enabled", false)) "Bật" else "Tắt", rootUtility = true, badge = R.drawable.tn_settings_badge_beta) { wake() }
                     toggle(section, "Lời chào khởi động", "welcome_enabled", true)
                     toggle(section, "Nhắc lời chào sau khi khởi động thiết bị", "welcome_after_boot", false)
                 }
-                2 -> appRow(section, "Ứng dụng bản đồ mặc định", "map_package", maps, "com.google.android.apps.maps")
+                2 -> {
+                    appRow(section, "Ứng dụng bản đồ mặc định", "map_package", maps, "com.google.android.apps.maps")
+                    row(section, "Địa chỉ đã lưu", "Mở") { action("addresses") }
+                }
                 3 -> {
                     toggle(section, "Cảnh báo khi mở video", "video_warning", true)
                     appRow(section, "Ứng dụng nhạc mặc định", "music_package", music, "")
                     appRow(section, "Ứng dụng video mặc định", "video_package", videos, "")
                     appRow(section, "Ứng dụng truyền hình mặc định", "tv_package", television, "")
                     appRow(section, "Ứng dụng radio mặc định", "radio_package", radios, "")
+                    row(section, "Tin đọc Premium", "Mở", premium == true, badge = R.drawable.tn_settings_feature_premium) { action("news") }
+                    row(section, "Nguồn tin", "Mở", premium == true) { action("news-sources") }
                 }
                 4 -> {
                     row(section, "Điều khoản sử dụng", "") { action("terms") }
@@ -363,7 +376,11 @@ class TnUserSettingsSurface(
         val card = card(body); build(card); trimDivider(card); scroll.scrollTo(0, 0); requestLayout()
     }
     fun accountDetails() = sub("Tài khoản") { card ->
-        if (!administrator) row(card, "Nâng cấp gói dịch vụ", "") { action("premium") }
+        // Account linking is owned by the live settings surface. Keep the
+        // upgrade entry only for accounts that are not currently Premium;
+        // feature-level grants remain server-authoritative elsewhere.
+        if (premium != true && !administrator) row(card, "Nâng cấp gói dịch vụ", "") { action("premium") }
+        row(card, "Liên kết Zalo", "") { action("zalo") }
         row(card, "Đăng xuất tài khoản", "") {
             confirm("Xác nhận đăng xuất?", "Bạn sẽ cần đăng nhập lại để tiếp tục sử dụng TN.", "HỦY", "ĐĂNG XUẤT",
                 onRight = { action("logout") })
@@ -410,7 +427,19 @@ class TnUserSettingsSurface(
                     }
                     row(card, label, value) { }
                 }
-                description(card, "Trạng thái xác minh phản ánh dịch vụ phía máy chủ. Trạng thái này không thay thế việc thử trực tiếp micro, loa và đăng nhập trên thiết bị.")
+                val capabilitySnapshot = TnCapabilitySnapshot.parse(response.optJSONObject("capabilities") ?: JSONObject())
+                listOf(
+                    "weather" to "Thời tiết",
+                    "driving" to "Cảnh báo giao thông",
+                    "news" to "Tin đọc Premium",
+                    "navigation" to "Dẫn đường",
+                    "local_media" to "Điều khiển media",
+                ).forEach { (id, label) ->
+                    val capability = capabilitySnapshot.find(id)
+                    val value = capability?.let { capabilityLabel(it.status) } ?: "Chưa có dữ liệu"
+                    row(card, label, value) { }
+                }
+                description(card, "Trạng thái cấu hình, readiness và capability do máy chủ TN quyết định; Đã cấu hình không đồng nghĩa Đã sẵn sàng. Hãy thử lại sau khi provider hoặc dữ liệu được xác minh.")
             } else if (key == "support") {
                 description(card, "TN Assistant\nPhiên bản ${BuildConfig.VERSION_NAME}")
                 row(card, "Hướng dẫn sử dụng", "Mở") { action("guide") }
@@ -429,13 +458,60 @@ class TnUserSettingsSurface(
                     }
                 }
             } else {
+                if (key == "premium") {
+                    description(card, "SANDBOX — Không thu tiền thật. TN chưa tích hợp thanh toán thật; checkout và các nút paid/failed/cancelled chỉ mô phỏng trạng thái trên máy chủ sandbox. Gói Premium chỉ được cập nhật sau khi máy chủ xác nhận.")
+                    row(card, "Nhập mã kích hoạt", "Mở") { action("activation-code") }
+                }
+                if (key == "addresses") {
+                    description(card, "Địa chỉ được lưu theo tài khoản TN. Bạn có thể xóa dữ liệu sau khi gói Premium hết hạn; máy chủ vẫn kiểm tra quyền sở hữu và giới hạn 20 địa chỉ.")
+                    row(card, "Thêm địa chỉ", "Mở", enabled = addressBookAvailable) { action("address-add") }
+                }
+                if (key == "news-sources") {
+                    description(card, "Danh mục chỉ mở trang chủ nhà xuất bản và thông tin quy thuộc. TN không đọc hoặc phát lại bài viết bên thứ ba nếu chưa có quyền riêng.")
+                }
+                val sourceItems = if (key == "news-sources") TnNewsSource.parseList(response) else emptyList()
+                if (key == "news-sources" && sourceItems.isEmpty()) description(card, "Chưa có nguồn tin đã xác minh.")
+                sourceItems.forEach { source ->
+                    row(card, source.name, source.region) { action("news-source:${source.url}") }
+                }
                 val items = response.optJSONArray("items") ?: response.optJSONArray("products") ?: org.json.JSONArray()
-                if (items.length() == 0) description(card, "Chưa có dữ liệu.")
-                for (index in 0 until items.length().coerceAtMost(100)) {
+                if (key != "news-sources" && items.length() == 0) description(card, if (key == "addresses") "Chưa có địa chỉ đã lưu." else "Chưa có dữ liệu.")
+                if (key == "news-sources") return@sub
+                val itemLimit = if (key == "addresses") TnSavedAddress.MAX_ITEMS else 100
+                for (index in 0 until items.length().coerceAtMost(itemLimit)) {
                     val item = items.optJSONObject(index) ?: continue
+                    if (key == "news") {
+                        val title = item.optString("title", "Bản tin TN")
+                        val ready = item.optBoolean("audio_ready", false)
+                        row(card, title, if (ready) "Phát" else "Chưa tạo audio", enabled = ready && premium == true) {
+                            if (ready) action("play-news:${item.optString("id")}")
+                        }
+                        continue
+                    }
+                    if (key == "addresses") {
+                        val parsed = TnSavedAddress.parse(item) ?: continue
+                        row(card, parsed.name, "Xóa") {
+                            confirm("Xóa địa chỉ đã lưu?", parsed.address, "HỦY", "XÓA",
+                                onRight = { action("address-delete:${parsed.id}") })
+                        }
+                        continue
+                    }
                     val name = when (key) { "devices" -> item.optString("name").ifBlank { item.optString("device_name", "Thiết bị TN") }; "history" -> item.optString("text", "Yêu cầu trợ lý"); else -> item.optString("name", "Gói dịch vụ") }
-                    val value = when (key) { "devices" -> if (item.optString("id") == deviceId || item.optString("device_id") == deviceId) "Thiết bị này" else "Đã liên kết"; "history" -> item.optString("created_at"); else -> item.optString("description") }
-                    row(card, name, value) { }
+                    if (key == "premium") {
+                        val productId = item.optString("id").trim()
+                        val price = vn.tn.assistant.api.TnPremiumPaymentPolicy.formatAmount(
+                            item.optLong("price", 0), item.optString("currency")
+                        )
+                        val duration = item.optLong("duration_days", 0)
+                        val value = if (duration > 0) "$price · $duration ngày" else price
+                        val selectable = vn.tn.assistant.api.TnPremiumPaymentPolicy.isValidProductId(productId)
+                        row(card, name.ifBlank { "Gói Premium" }, value, enabled = selectable) {
+                            if (selectable) action("premium-product:$productId")
+                        }
+                    } else {
+                        val value = when (key) { "devices" -> if (item.optString("id") == deviceId || item.optString("device_id") == deviceId) "Thiết bị này" else "Đã liên kết"; "history" -> item.optString("created_at"); else -> item.optString("description") }
+                        row(card, name, value) { }
+                    }
                 }
             }
             if (request.scrollY > 0) OneShotPreDrawListener.add(card) {
@@ -443,6 +519,17 @@ class TnUserSettingsSurface(
             }
         }
     }
+    private fun capabilityLabel(status: String): String = when (status) {
+        "AVAILABLE", "READY" -> "Sẵn sàng"
+        "CONFIGURED" -> "Đã cấu hình, chưa xác minh"
+        "PARTIAL" -> "Một phần, cần xác minh"
+        "CLIENT_VALIDATION_REQUIRED" -> "Cần xác minh trên thiết bị"
+        "NOT_READY", "STALE" -> "Chưa sẵn sàng"
+        "DISABLED" -> "Đã tắt bởi quản trị viên"
+        "BLOCKED" -> "Đang bị chặn"
+        else -> "Chưa xác định"
+    }
+
     fun floating() {
         val overlayGranted = TnFloatingControlService.hasPermission(context)
         val notificationGranted = TnMediaAccessService.hasAccess(context)
@@ -518,7 +605,7 @@ class TnUserSettingsSurface(
         description(card, "Nhận cảnh báo khi có biển báo cần chú ý: tốc độ giới hạn, camera giao thông và các biển cấm khác.")
     }
     fun pauseRoadMonitor() { roadDialog?.dismiss();roadDialog=null }
-    private fun wake() = sub("TN ơi") { card ->
+    private fun wake() = sub("Xin chào TN") { card ->
         accountError?.let { description(card, it) }
         val service = vn.tn.assistant.audio.TnWakeService
         val runtimeStatus = service.status(context)
@@ -529,10 +616,10 @@ class TnUserSettingsSurface(
                 "Đã bật trong tài khoản nhưng chưa nghe trên thiết bị. Hãy bật lại để cấp quyền micro."
             } else runtimeStatus
         )
-        if (!wakeWordAvailable) { description(card, "Nhận diện “TN ơi” thuộc quyền Premium. Câu lệnh giọng nói cơ bản vẫn dùng được trong gói Basic."); row(card, "Nâng cấp TN Premium", "") { action("premium") } }
+        if (!wakeWordAvailable) { description(card, "Nhận diện “Xin chào TN” thuộc quyền Premium. Câu lệnh giọng nói cơ bản vẫn dùng được trong gói Basic."); row(card, "Nâng cấp TN Premium", "") { action("premium") } }
         else {
-            toggle(card, "Kích hoạt TN bằng “TN ơi”", "wake_word_enabled", false)
-            description(card, "Khi bật, TN dùng micro để nhận “ti en ơi” hoặc “tê nờ ơi” trên thiết bị. Lượt nói sau khi nhận từ đánh thức được gửi tới máy chủ TN. Có thể tắt nghe nền từ thông báo micro.")
+            toggle(card, "Kích hoạt TN bằng “Xin chào TN”", "wake_word_enabled", false)
+            description(card, "Khi bật, TN dùng micro để nhận “Xin chào Ti En” hoặc “Xin chào Tê Nờ” trên thiết bị. Lượt nói sau khi nhận từ đánh thức được gửi tới máy chủ TN. Có thể tắt nghe nền từ thông báo micro.")
             choice(card, "Ngủ khi không nói tiếp", "conversation_idle_timeout_ms", listOf(5, 10, 15, 30, 60).map { "$it giây" to (it * 1000).toString() }, "10000")
             choice(card, "Im lặng để thực thi câu lệnh", "command_end_silence_ms", listOf("0,5 giây" to "500", "1 giây" to "1000", "1,5 giây" to "1500", "2 giây" to "2000", "3 giây" to "3000"), "1000")
             toggle(card, "Chia sẻ dữ liệu", "wake_word_data_sharing", false)
@@ -768,8 +855,8 @@ class TnUserSettingsSurface(
     companion object {
         private val dataPageTitles = mapOf(
             "devices" to "Thiết bị liên kết", "history" to "Lịch sử hoạt động",
-            "premium" to "Thông tin gói dịch vụ", "diagnostics" to "Kiểm tra hệ thống",
-            "support" to "Hướng dẫn và liên hệ hỗ trợ",
+            "premium" to "Thông tin gói dịch vụ", "news" to "Tin đọc Premium", "news-sources" to "Nguồn tin", "addresses" to "Địa chỉ đã lưu",
+            "diagnostics" to "Kiểm tra hệ thống", "support" to "Hướng dẫn và liên hệ hỗ trợ",
         )
         val maps = listOf("Google Maps" to "com.google.android.apps.maps", "Navitel" to "com.navitel", "VietMap S1" to "com.vietmap.s1OBU", "VietMap S2" to "com.vietmap.S2OBU", "VietMap Live" to "vn.vietmap.live")
         val music = listOf("Chưa chọn" to "", "Spotify" to "com.spotify.music", "YouTube Music" to "com.google.android.apps.youtube.music")
@@ -858,8 +945,11 @@ internal class TnSettingsConfirmation(
         }, LinearLayout.LayoutParams(-1, -2))
         val content = object : ScrollView(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val available = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) messageMaxHeight
-                    else minOf(MeasureSpec.getSize(heightMeasureSpec), messageMaxHeight)
+                val available = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                    messageMaxHeight
+                } else {
+                    minOf(MeasureSpec.getSize(heightMeasureSpec), messageMaxHeight)
+                }
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST))
             }
         }.apply { isFillViewport = false }

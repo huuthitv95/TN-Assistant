@@ -75,6 +75,16 @@ func waitCallAPIWorkers(t *testing.T, s *Server) {
 	t.Fatal("bounded CallApi worker did not finish")
 }
 
+func TestCallAPIIndependentRuntimeRetiresLegacyCallbackBeforeDispatch(t *testing.T) {
+	s := independentTestServer(t)
+	account := guest(t, s)
+	status, response := call(t, s, "POST", "/v1/assistant/call-api", str(account, "access_token"), Object{"request_id": "valid-request", "action_id": "valid-action"})
+	requireStatus(t, 410, status, response)
+	if str(response["error"].(map[string]any), "code") != "LEGACY_CALLBACK_RETIRED" {
+		t.Fatal("independent callback did not return retirement error")
+	}
+}
+
 func TestCallAPIOriginalFormSuccessReplayAndNoResponseInjection(t *testing.T) {
 	s := testServer(t)
 	var calls atomic.Int32

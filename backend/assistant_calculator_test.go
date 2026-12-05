@@ -11,7 +11,16 @@ func TestTNCalculatorExamples(t *testing.T) {
 	for _, test := range []struct {
 		name, input, want string
 	}{
-		{"precedence and spoken multiplication", "TN ơi, 20 x 2 + 15 x 3 bằng bao nhiêu", "Kết quả là 85."},
+		{"current greeting tn comma", "Xin chào TN, 20 x 2 + 15 x 3 bằng bao nhiêu", "Kết quả là 85."},
+		{"current greeting tn space", "Xin chào TN 20 x 2 + 15 x 3 bằng bao nhiêu", "Kết quả là 85."},
+		{"current greeting te no comma", "Xin chào Tê Nờ, hai mươi nhân hai cộng mười lăm nhân ba bằng mấy", "Kết quả là 85."},
+		{"current greeting te no space", "Xin chào Tê Nờ hai mươi nhân hai cộng mười lăm nhân ba bằng mấy", "Kết quả là 85."},
+		{"current greeting ti en comma", "Xin chào Ti En, 2 x 2 bằng mấy", "Kết quả là 4."},
+		{"current greeting ti en space", "Xin chào Ti En 2 x 2 bằng mấy", "Kết quả là 4."},
+		{"historical greeting tn oi comma", "TN ơi, hai cộng hai bằng mấy", "Kết quả là 4."},
+		{"historical greeting tn oi space", "TN ơi hai cộng hai bằng mấy", "Kết quả là 4."},
+		{"historical greeting tn comma", "TN, 2 x 2 bằng mấy", "Kết quả là 4."},
+		{"historical greeting tn space", "TN 2 x 2 bằng mấy", "Kết quả là 4."},
 		{"power", "2 mũ 10 bằng mấy", "Kết quả là 1.024."},
 		{"linear equation", "5 x + 2 = 12, x bằng mấy", "x bằng 2."},
 		{"percentage reduction", "10 triệu giảm 15% còn bao nhiêu", "Còn 8.500.000 sau khi giảm 15%."},
@@ -50,7 +59,7 @@ func TestTNCalculatorRejectsUnsafeOrAmbiguousInput(t *testing.T) {
 func TestTNCalculatorUnderstandsCompleteSpokenNumbers(t *testing.T) {
 	for _, test := range []struct{ input, want string }{
 		{"hai cộng hai bằng bao nhiêu", "Kết quả là 4."},
-		{"TN ơi, hai mươi nhân hai cộng mười lăm nhân ba bằng mấy", "Kết quả là 85."},
+		{"Xin chào TN, hai mươi nhân hai cộng mười lăm nhân ba bằng mấy", "Kết quả là 85."},
 		{"hai mũ mười bằng mấy", "Kết quả là 1.024."},
 		{"một trăm linh năm trừ hai mươi mốt", "Kết quả là 84."},
 		{"chín trăm chín mươi chín cộng một", "Kết quả là 1.000."},

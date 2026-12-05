@@ -203,6 +203,8 @@ func TestManagedNewsRightsAsyncAudioDedupAndPremiumPlayback(t *testing.T) {
 	s.put("products", "news-test", "", Object{"features": []any{"ai_news"}})
 	s.db.Exec("INSERT INTO entitlements VALUES(?,?,?,?,?,?)", ident(), uid, "news-test", "fixture", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano), time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano))
 	status, m = call(t, s, "POST", "/v1/news/managed/"+id+"/play", token, Object{})
+	requireStatus(t, 409, status, m)
+	status, m = call(t, s, "POST", "/v1/news/managed/"+id+"/play", token, Object{"client_capabilities": Object{"player_podcast": true}})
 	requireStatus(t, 200, status, m)
 	directive := m["directives"].([]any)[0].(map[string]any)
 	if str(directive, "type") != "PlayerPodcast" || directive["payload"] == nil {

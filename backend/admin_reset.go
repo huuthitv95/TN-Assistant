@@ -74,8 +74,7 @@ func resetAdminPassword(dbPath, username, password string) error {
 	if err = db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
 		return errors.New("existing database failed integrity check")
 	}
-	var version int
-	if err = db.QueryRow("SELECT coalesce(max(version),0) FROM schema_migrations").Scan(&version); err != nil || version != 1 {
+	if err = validateSupportedSchema(db, latestMigrationVersion); err != nil {
 		return errors.New("reset-admin requires the existing supported database schema")
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), 12)

@@ -171,6 +171,16 @@ func TestPaymentAtomicIdempotenceActivationAndWebhook(t *testing.T) {
 	status, m := call(t, s, "POST", "/v1/admin/activation-codes", admin, Object{"product_id": "premium-month", "count": 1, "uses": 1})
 	requireStatus(t, 201, status, m)
 	code := str(m["items"].([]any)[0].(map[string]any), "code")
+	status, m = call(t, s, "GET", "/v1/admin/activation-codes/"+code, admin, nil)
+	requireStatus(t, 200, status, m)
+	if str(m, "code") != code || str(m, "product_id") != "premium-month" {
+		t.Fatalf("activation code item lookup returned %#v", m)
+	}
+	status, m = call(t, s, "GET", "/v1/admin/devices/"+str(g["device"].(map[string]any), "id"), admin, nil)
+	requireStatus(t, 200, status, m)
+	if str(m, "id") != str(g["device"].(map[string]any), "id") {
+		t.Fatalf("device item lookup returned %#v", m)
+	}
 	for i := 0; i < 2; i++ {
 		status, m = call(t, s, "POST", "/v1/activation/redeem", token, Object{"code": code})
 		requireStatus(t, 200, status, m)
@@ -258,7 +268,11 @@ func TestProviderNotConfiguredAndRedaction(t *testing.T) {
 	g := guest(t, s)
 	token := str(g, "access_token")
 	for _, path := range []string{"/v1/assistant/text", "/v1/tts", "/v1/traffic/check"} {
-		status, m := call(t, s, "POST", path, token, Object{"text": "Fixture only", "plate": "TEST", "session_id": "test"})
+		request := Object{"text": "Fixture only", "plate": "TEST", "session_id": "test"}
+		if path == "/v1/traffic/check" {
+			request = Object{"plate": "TEST"}
+		}
+		status, m := call(t, s, "POST", path, token, request)
 		requireStatus(t, 503, status, m)
 		if str(m["error"].(map[string]any), "code") != "PROVIDER_NOT_CONFIGURED" {
 			t.Fatal(m)
@@ -347,6 +361,9 @@ func TestLegacyProviderHTTPFixtures(t *testing.T) {
 	if str(m, "utterance") != "fixture speech" {
 		t.Fatal("SpeechSynthesizer utter_text not normalized")
 	}
+	if strings.Contains(jsonText(m), "fixture-id") || strings.Contains(jsonText(m), "provider_raw") {
+		t.Fatal("assistant response exposed upstream-only NLU fields")
+	}
 	payload := ds[1].(map[string]any)["payload"].(map[string]any)
 	if payload["action_id"] != "b" {
 		t.Fatal("legacy raw payload lost")
@@ -355,6 +372,9 @@ func TestLegacyProviderHTTPFixtures(t *testing.T) {
 	requireStatus(t, 200, status, m)
 	if str(m, "url") != "https://fixture.invalid/audio.m3u8" {
 		t.Fatal("TTS url mismatch")
+	}
+	if strings.Contains(jsonText(m), "retry") || strings.Contains(jsonText(m), "timeoutMilSecs") || strings.Contains(jsonText(m), "requestId") || strings.Contains(jsonText(m), "provider_raw") {
+		t.Fatal("TTS response exposed upstream-only fields")
 	}
 	if _, e := normalizeNLU(Object{"code": 1, "directives": []any{}}, "legacy_tn"); e == nil {
 		t.Fatal("rejected NLU accepted")

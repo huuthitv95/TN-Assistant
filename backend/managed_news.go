@@ -22,6 +22,7 @@ var managedTTSLock sync.Mutex
 var managedNewsLocks sync.Map
 var managedActiveJobs sync.Map
 var managedTN = regexp.MustCompile(`\bTN\b`)
+var managedNewsID = regexp.MustCompile(`^[0-9a-f]{48}$`)
 
 func managedSpokenText(text string) string { return managedTN.ReplaceAllString(text, "Ti En") }
 func managedChunks(text string) []string {
@@ -309,6 +310,14 @@ func (s *Server) managedPublicNews(w http.ResponseWriter, r *http.Request, p *Pr
 		return problem(409, "NEWS_AUDIO_NOT_READY", "Audio has not finished generating")
 	}
 	if parts[1] == "play" && r.Method == "POST" {
+		request, err := body(r)
+		if err != nil {
+			return err
+		}
+		capabilities, _ := request["client_capabilities"].(map[string]any)
+		if capabilities == nil || capabilities["player_podcast"] != true {
+			return problem(409, "CLIENT_CAPABILITY_REQUIRED", "Cập nhật TN Assistant để phát bản tin managed-news")
+		}
 		send(w, 200, Object{"directives": []Object{{"type": "PlayerPodcast", "payload": Object{"link": strings.TrimRight(s.cfg.PublicURL, "/") + "/v1/news/managed/" + parts[0] + "/audio", "action_id": ident(), "title": row["title"]}}}, "source": row["source"], "license": row["license"]})
 		return nil
 	}
@@ -340,7 +349,7 @@ func (s *Server) managedPublicNews(w http.ResponseWriter, r *http.Request, p *Pr
 
 // managedNewsDirective is shared by the explicit news endpoint and the voice
 // intent router. It never generates news or republishes third-party articles.
-func (s *Server) managedNewsDirective(p *Principal) (Object, error) {
+func (s *Server) managedNewsDirective(p *Principal, request Object) (Object, error) {
 	if s.independentRuntime() {
 		cfg, err := s.runtimeConfig()
 		if err != nil {
@@ -353,15 +362,32 @@ func (s *Server) managedNewsDirective(p *Principal) (Object, error) {
 	if s.premiumFeatures(str(p.User, "id"))["ai_news"] != true {
 		return nil, problem(403, "FEATURE_NOT_AVAILABLE", "Premium news required")
 	}
+	capabilities, _ := request["client_capabilities"].(map[string]any)
+	if capabilities == nil || capabilities["player_podcast"] != true {
+		return nil, problem(409, "CLIENT_CAPABILITY_REQUIRED", "Cập nhật TN Assistant để phát bản tin managed-news")
+	}
 	rows, e := s.list("managed_news", "", "")
 	if e != nil {
 		return nil, e
 	}
+	requestedID := str(request, "managed_news_id")
+	if requestedID != "" && !managedNewsID.MatchString(requestedID) {
+		return nil, problem(400, "INVALID_MANAGED_NEWS_ID", "Mã bản tin TN không hợp lệ")
+	}
 	for _, row := range rows {
+		if requestedID != "" && str(row, "id") != requestedID {
+			continue
+		}
 		if row["published"] != true || str(row, "audio_id") == "" {
+			if requestedID != "" {
+				return nil, problem(409, "NEWS_AUDIO_NOT_READY", "Bản tin chưa sẵn sàng để phát")
+			}
 			continue
 		}
 		return Object{"utterance": "Phát bản tin đã được cấp phép", "directives": []Object{{"type": "PlayerPodcast", "payload": Object{"link": strings.TrimRight(s.cfg.PublicURL, "/") + "/v1/news/managed/" + str(row, "id") + "/audio", "action_id": ident(), "title": str(row, "title")}}}, "provider": "managed_news", "source": row["source"], "license": row["license"]}, nil
+	}
+	if requestedID != "" {
+		return nil, problem(404, "NEWS_NOT_FOUND", "Không tìm thấy bản tin TN đã chọn")
 	}
 	return nil, problem(503, "MANAGED_NEWS_NOT_READY", "Chưa có bản tin được xuất bản và tạo audio trong quản trị")
 }

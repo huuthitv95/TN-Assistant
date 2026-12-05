@@ -368,6 +368,13 @@ func (s *Server) runtimeCapabilities() (Object, error) {
 	for _, id := range []string{"traffic_violations", "lottery", "gold", "exchange_rates", "external_video", "zalo_calls"} {
 		items = append(items, Object{"id": id, "status": "BLOCKED", "reason": "legal_free_api_required"})
 	}
+	zaloStatus, zaloReason := "BLOCKED", "provider_not_configured"
+	if providers, providerErr := s.providers(); providerErr == nil {
+		if providers["zalo"].configured("zalo") {
+			zaloStatus, zaloReason = "CONFIGURED", "gateway_or_provider_verification_required"
+		}
+	}
+	items = append(items, Object{"id": "zalo", "status": zaloStatus, "reason": zaloReason})
 	for _, item := range []struct {
 		id       string
 		enabled  bool

@@ -23,7 +23,7 @@ class TnSettingsRowFeedbackRuntimeTest {
     @Test fun floatingDetailKeepsOriginalPlainNavigationInLandscape() = navigationRows(true)
 
     private fun utilityRows(landscape: Boolean) = withSurface(landscape) { surface, expectedTextSize ->
-        for (label in listOf("Tiện ích nổi", "Cảnh báo giao thông", "TN ơi")) {
+        for (label in listOf("Tiện ích nổi", "Cảnh báo giao thông", "Xin chào TN")) {
             val row = views(surface).single { it.contentDescription == label }
             assertTrue("Source utility $label is clickable", row.isClickable)
             assertTrue("Source item_settings_switch has selectable feedback", row.background is RippleDrawable)

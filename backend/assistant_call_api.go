@@ -30,7 +30,7 @@ func (s *Server) assistantCallAPI(w http.ResponseWriter, r *http.Request, princi
 		}
 	}
 	requestID, actionID := str(m, "request_id"), str(m, "action_id")
-	if !aiIdentifier.MatchString(requestID) || !aiIdentifier.MatchString(actionID) {
+	if !aiIdentifier.MatchString(requestID) || !legacyActionIdentifier.MatchString(actionID) {
 		return problem(400, "INVALID_CALL_API_REQUEST", "Valid request and action identifiers required")
 	}
 	provenance, err := s.assistantCallbackAction(principal, requestID, actionID, "CallApi")
