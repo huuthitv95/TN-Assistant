@@ -484,7 +484,7 @@ class TnWakeService : Service() {
         val payload = vn.tn.assistant.api.TnAssistantConversation.shared.request(text,
             UUID.randomUUID().toString(), device, owner, { canProcessTurn(currentRun) })
         payload.getJSONObject("client_capabilities").put("wake_action_speech", true)
-        if (text.contains("thời tiết", true) || text.contains("nhiệt độ", true)) {
+        if (vn.tn.assistant.api.TnWeatherRequestPolicy.isWeatherRequest(text)) {
             val manager = getSystemService(LOCATION_SERVICE) as LocationManager
             val location = try { manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }
                 .filter { System.currentTimeMillis() - it.time <= 600000 }.maxByOrNull { it.time } } catch (_: SecurityException) { null }

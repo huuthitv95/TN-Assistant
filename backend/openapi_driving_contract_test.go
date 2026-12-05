@@ -192,6 +192,14 @@ func TestOpenAPIDrivingContract(t *testing.T) {
 			t.Fatalf("speech route %s request body must be required", speechPath)
 		}
 	}
+	trafficConfig := objectAt(t, spec, "components", "schemas", "TrafficConfig")
+	if !reflect.DeepEqual(stringSlice(t, trafficConfig["required"]), []string{"enabled", "configured", "status", "reason"}) {
+		t.Fatalf("traffic config schema drifted: %#v", trafficConfig)
+	}
+	trafficRoute := objectAt(t, paths, "/v1/traffic/config", "get")
+	if objectAt(t, trafficRoute, "responses", "200", "content", "application/json", "schema")["$ref"] != "#/components/schemas/TrafficConfig" {
+		t.Fatal("traffic config route must return TrafficConfig")
+	}
 	trafficResponse := objectAt(t, spec, "components", "schemas", "TrafficStatusResponse")
 	trafficStatus := objectAt(t, trafficResponse, "properties", "status")
 	if trafficStatus["minLength"] != float64(1) {
@@ -393,6 +401,10 @@ func TestOpenAPIDrivingContract(t *testing.T) {
 		for _, method := range expected {
 			assertExactSecurity(t, objectAt(t, actual, method), []any{map[string]any{"bearerAuth": []any{}}})
 		}
+	}
+	managedAudioEnqueue := objectAt(t, paths, "/v1/admin/managed/news/{id}/audio", "post")
+	if !reflect.DeepEqual(sortedKeys(objectAt(t, managedAudioEnqueue, "responses")), []string{"202", "400", "401", "403", "503"}) {
+		t.Fatalf("managed-news audio enqueue statuses changed: %v", sortedKeys(objectAt(t, managedAudioEnqueue, "responses")))
 	}
 	activationCollection := objectAt(t, paths, "/v1/admin/activation-codes")
 	if !reflect.DeepEqual(sortedKeys(objectAt(t, activationCollection, "get", "responses")), []string{"200", "400", "401", "403", "503"}) || !reflect.DeepEqual(sortedKeys(objectAt(t, activationCollection, "post", "responses")), []string{"201", "400", "401", "403", "503"}) {

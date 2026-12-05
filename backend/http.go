@@ -635,9 +635,28 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p *Principal) error
 	case path == "/v1/driving/log" && method == "POST":
 		return s.drivingActionLog(w, r, p)
 	case path == "/v1/traffic/config" && method == "GET":
-		m, _ := s.record("config", "traffic")
-		if m == nil {
-			m = Object{"enabled": false, "configured": false}
+		// The managed runtime is the authority for traffic availability. Do not
+		// expose the legacy public-config default as enabled when no managed data
+		// or provider has been verified.
+		m := Object{"enabled": false, "configured": false, "status": "DISABLED", "reason": "disabled_by_admin"}
+		if s.independentRuntime() {
+			cfg, err := s.runtimeConfig()
+			if err != nil {
+				return err
+			}
+			m["configured"] = cfg.DrivingEnabled
+			if !cfg.DrivingEnabled {
+				m["reason"] = "disabled_by_admin"
+			} else {
+				var count int
+				if err := s.db.QueryRow("SELECT count(*) FROM managed_roads").Scan(&count); err == nil && count > 0 {
+					m["enabled"], m["status"], m["reason"] = true, "PARTIAL", "coverage_and_speed_unknowns_must_be_disclosed_per_request"
+				} else {
+					m["status"], m["reason"] = "NOT_READY", "enabled_but_licensed_data_or_runtime_acceptance_missing"
+				}
+			}
+		} else if legacy, err := s.record("config", "traffic"); err == nil && legacy != nil {
+			m = legacy
 		}
 		send(w, 200, m)
 	case path == "/v1/traffic/check" && method == "POST":

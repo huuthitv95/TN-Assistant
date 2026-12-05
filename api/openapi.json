@@ -1048,15 +1048,14 @@
     "/v1/traffic/config": {
       "get": {
         "operationId": "get_v1_traffic_config",
-        "description": "",
+        "description": "Authenticated traffic readiness snapshot. enabled is true only when the managed runtime has enabled data and verified coverage; configured does not imply ready.",
         "responses": {
           "200": {
             "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true
+                  "$ref": "#/components/schemas/TrafficConfig"
                 }
               }
             }
@@ -10765,7 +10764,7 @@
         "operationId": "post_v1_admin_managed_news_id_audio",
         "description": "Administrator only. Queue local TTS generation of owned/licensed content.",
         "responses": {
-          "200": {
+          "202": {
             "description": "Success",
             "content": {
               "application/json": {
@@ -13547,6 +13546,35 @@
           "status"
         ],
         "additionalProperties": false
+      },
+      "TrafficConfig": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AVAILABLE",
+              "PARTIAL",
+              "NOT_READY",
+              "DISABLED"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "configured",
+          "status",
+          "reason"
+        ]
       },
       "AssistantTrafficUploadRequest": {
         "type": "object",

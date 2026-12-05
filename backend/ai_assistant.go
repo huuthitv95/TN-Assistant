@@ -588,6 +588,12 @@ func tnConfirmationSummary(directive Object) string {
 
 var aiPackage = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
 var aiPhone = regexp.MustCompile(`^\+?[0-9]{3,15}$`)
+var tnOpenAppPackages = map[string]bool{
+	"com.google.android.apps.maps": true,
+	"com.google.android.youtube":   true,
+	"com.spotify.music":            true,
+	"com.android.chrome":           true,
+}
 
 func validatedAITool(m Object) (Object, bool, error) {
 	args, _ := m["arguments"].(map[string]any)
@@ -596,7 +602,7 @@ func validatedAITool(m Object) (Object, bool, error) {
 		return nil, false, nil
 	case "open_app":
 		pkg := str(args, "package_name")
-		if !aiPackage.MatchString(pkg) {
+		if !aiPackage.MatchString(pkg) || !tnOpenAppPackages[pkg] {
 			break
 		}
 		return Object{"type": "OpenApp", "payload": Object{"package_name": pkg}}, false, nil

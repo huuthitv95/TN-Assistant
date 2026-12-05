@@ -304,6 +304,20 @@ func TestAIPremiumContextIdempotencyAndTools(t *testing.T) {
 	requireStatus(t, 502, code, m)
 }
 
+func TestOpenAppToolMatchesAndroidAllowlist(t *testing.T) {
+	for _, pkg := range []string{"com.google.android.apps.maps", "com.google.android.youtube", "com.spotify.music", "com.android.chrome"} {
+		directive, sensitive, err := validatedAITool(Object{"tool": "open_app", "arguments": Object{"package_name": pkg}})
+		if err != nil || sensitive || str(directive, "type") != "OpenApp" || str(directive["payload"].(map[string]any), "package_name") != pkg {
+			t.Fatalf("allowlisted package %s was rejected: %#v %v", pkg, directive, err)
+		}
+	}
+	for _, pkg := range []string{"com.example.unknown", "not a package"} {
+		if _, _, err := validatedAITool(Object{"tool": "open_app", "arguments": Object{"package_name": pkg}}); err == nil {
+			t.Fatalf("unsupported package %s was accepted", pkg)
+		}
+	}
+}
+
 func TestValidatedTNSkillToolsUseOwnedDeviceAdaptersAndConfirmation(t *testing.T) {
 	for _, test := range []struct {
 		tool, wantType string

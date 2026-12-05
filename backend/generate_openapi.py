@@ -76,6 +76,7 @@ schemas['TrafficViolationRow']['additionalProperties']=False
 schemas['TrafficViolationRow']['anyOf']=[{'required':[key]} for key in traffic_violation_fields]
 schemas['TrafficCheckResponse']=obj({'violations':{**arr(ref('TrafficViolationRow')),'maxItems':500}},['violations']); schemas['TrafficCheckResponse']['additionalProperties']=False
 schemas['TrafficStatusResponse']=obj({'status':{'type':'string','minLength':1,'maxLength':256}},['status']); schemas['TrafficStatusResponse']['additionalProperties']=False
+schemas['TrafficConfig']=obj({'enabled':B,'configured':B,'status':{'type':'string','enum':['AVAILABLE','PARTIAL','NOT_READY','DISABLED']},'reason':S},['enabled','configured','status','reason'])
 schemas['AssistantTrafficUploadRequest']=obj({'request_id':ai_request_identifier,'action_id':legacy_action_identifier,'violations':{'type':'array','items':ref('TrafficViolationRow'),'maxItems':500}},['request_id','action_id','violations'])
 schemas['AssistantTrafficUploadRequest']['additionalProperties']=False
 schemas['AssistantTrafficUploadResponse']=obj({'request_id':S,'action_id':S,'status':{'type':'string','enum':['submitted']},'transport_ack':B,'replayed':B},['request_id','action_id','status','transport_ack','replayed'])
@@ -143,7 +144,8 @@ route('/v1/me','get','Me');route('/v1/me','delete')
 route('/v1/devices','get','DeviceList');route('/v1/devices/{id}','delete')
 route('/v1/settings','get','Settings',description='Authenticated account settings. agent_voice is south or north; south is the response fallback when no valid voice choice has been saved. Reading settings does not persist that fallback.')
 route('/v1/settings','put','Settings','Settings',description='Authenticated partial settings update. agent_voice accepts only exact south or north strings; invalid values reject the entire update with INVALID_SETTINGS. Omitted agent_voice preserves the saved choice and does not select the response default.')
-for path in ['config','welcome','traffic/config']:route('/v1/'+path,'get',O)
+for path in ['config','welcome']:route('/v1/'+path,'get',O)
+route('/v1/traffic/config','get','TrafficConfig',description='Authenticated traffic readiness snapshot. enabled is true only when the managed runtime has enabled data and verified coverage; configured does not imply ready.')
 route('/v1/welcome/rule','get',O,description='Owner-scoped startup welcome rules from the configured provider. No fabricated rule fallback.')
 driving_area_request=obj({
  'lat':{'type':'number','minimum':-90,'maximum':90},
@@ -293,7 +295,7 @@ route('/v1/admin/managed/feedback/{id}','patch',O,obj({'status':{'type':'string'
 route('/v1/driving/feedback','post',O,obj({'road_id':S,'message':S},['message']))
 route('/v1/admin/managed/news','get',obj({'items':arr(ref('ManagedNews'))}));route('/v1/admin/managed/news','post',O,'ManagedNews')
 route('/v1/admin/managed/news/{id}','get',O);route('/v1/admin/managed/news/{id}','put',O,'ManagedNews');route('/v1/admin/managed/news/{id}','delete')
-route('/v1/admin/managed/news/{id}/audio','post',O,description='Administrator only. Queue local TTS generation of owned/licensed content.')
+route('/v1/admin/managed/news/{id}/audio','post',O,status='202',description='Administrator only. Queue local TTS generation of owned/licensed content.')
 route('/v1/admin/managed/news/{id}/job','get',O,description='Administrator only. queued/running/ready/failed with completed_chunks, total_chunks, error_code.')
 route('/v1/news/managed','get',O,description='Premium only. Published owner-managed licensed news.')
 route('/v1/news/sources','get',obj({'items':arr(ref('NewsSource')),'count':I,'content_policy':S}),description='Premium only. Curated publisher homepage directory (47 sources); returns attribution and external links, not article text or audio. Third-party article text/audio requires separate rights confirmation.')

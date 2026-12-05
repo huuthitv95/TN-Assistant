@@ -568,5 +568,10 @@ func TestIndependentPublicReadyAndAuthenticatedCapabilities(t *testing.T) {
 	if configEnv().RuntimeMode != "independent" {
 		t.Fatal("production did not default independent")
 	}
+	status, traffic := call(t, s, "GET", "/v1/traffic/config", str(guest(t, s), "access_token"), nil)
+	requireStatus(t, 200, status, traffic)
+	if traffic["enabled"] == true || str(traffic, "status") != "DISABLED" {
+		t.Fatalf("independent traffic must not default enabled: %#v", traffic)
+	}
 	_ = time.Second
 }

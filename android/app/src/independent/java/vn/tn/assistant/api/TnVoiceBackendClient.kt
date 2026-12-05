@@ -25,10 +25,59 @@ internal class TnVoiceBackendClient(context: Context) {
     private val base = BuildConfig.API_BASE_URL.toHttpUrl()
 
     fun json(path: String, data: JSONObject? = null, method: String = if (data == null) "GET" else "POST",
-        entitlementRequest: Boolean = false): JSONObject {
+        entitlementRequest: Boolean = false, expectedGeneration: Long? = null): JSONObject {
         val body = data?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType())
-        return decode(send(path, method, body, entitlementRequest))
+        return decode(send(path, method, body, entitlementRequest, expectedGeneration))
     }
+
+    fun savedAddressesResponse(expectedGeneration: Long? = null): JSONObject =
+        json("/v1/addresses", expectedGeneration = expectedGeneration)
+
+    fun savedAddresses(expectedGeneration: Long? = null): List<TnSavedAddress> =
+        TnSavedAddress.parseList(savedAddressesResponse(expectedGeneration))
+
+    fun createSavedAddress(input: TnSavedAddressInput, expectedGeneration: Long? = null): TnSavedAddress =
+        TnSavedAddress.fromResponse(json("/v1/addresses", input.toJson(), "POST", expectedGeneration = expectedGeneration))
+
+    fun deleteSavedAddress(id: String, expectedGeneration: Long? = null) {
+        require(TnSavedAddressPolicy.isValidId(id))
+        json("/v1/addresses/$id", method = "DELETE", expectedGeneration = expectedGeneration)
+    }
+
+    fun createSandboxOrder(productId: String, expectedGeneration: Long? = null): JSONObject {
+        require(TnPremiumPaymentPolicy.isValidProductId(productId))
+        return json(
+            "/v1/payments",
+            JSONObject().put("product_id", productId),
+            "POST",
+            expectedGeneration = expectedGeneration,
+        )
+    }
+
+    fun setSandboxOrderStatus(orderId: String, status: String, expectedGeneration: Long? = null): JSONObject {
+        require(TnPremiumPaymentPolicy.isValidOrderId(orderId))
+        require(TnPremiumPaymentPolicy.isSandboxMutationStatus(status))
+        return json(
+            "/v1/payments/$orderId/sandbox",
+            JSONObject().put("status", status),
+            "POST",
+            expectedGeneration = expectedGeneration,
+        )
+    }
+
+    /** Creates the first anonymous TN session without requiring a bearer token. */
+    fun guestSession(deviceId: String, deviceName: String): JSONObject {
+        require(deviceId.length in 8..128)
+        require(deviceName.isNotBlank() && deviceName.length <= 240)
+        val payload = JSONObject().put("device_id", deviceId).put("device_name", deviceName)
+        return decode(raw(
+            "/v1/auth/guest",
+            "POST",
+            payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()),
+            null,
+        ))
+    }
+
     fun pcm(bytes: ByteArray): JSONObject {
         require(bytes.isNotEmpty() && bytes.size <= 16000 * 2 * 15)
         return decode(send("/v1/speech/decode?sample_rate=16000&channels=1", "POST", bytes.toRequestBody("audio/pcm".toMediaType())))
@@ -97,14 +146,41 @@ internal class TnVoiceBackendClient(context: Context) {
 
     private fun refresh(token: String): JSONObject = decode(raw("/v1/auth/refresh", "POST",
         JSONObject().put("refresh_token", token).toString().toRequestBody("application/json".toMediaType()), null))
-    private fun send(path: String, method: String, body: RequestBody?, entitlementRequest: Boolean = false): okhttp3.Response {
+    private fun send(path: String, method: String, body: RequestBody?, entitlementRequest: Boolean = false,
+        expectedGeneration: Long? = null): okhttp3.Response {
+        assertGeneration(expectedGeneration)
         val token = session.restore(::refresh)
+        assertGeneration(expectedGeneration)
         val first = raw(path, method, body, token, entitlementRequest)
-        if (first.code != 401) { validate(first); return first }
+        if (first.code != 401) {
+            validate(first)
+            return generationChecked(expectedGeneration, first)
+        }
         first.close()
+        assertGeneration(expectedGeneration)
         val next = session.refreshAfterUnauthorized(token, ::refresh)
-        return raw(path, method, body, next, entitlementRequest).also(::validate)
+        assertGeneration(expectedGeneration)
+        val response = raw(path, method, body, next, entitlementRequest)
+        validate(response)
+        return generationChecked(expectedGeneration, response)
     }
+
+    private fun generationChecked(expectedGeneration: Long?, response: okhttp3.Response): okhttp3.Response {
+        return try {
+            assertGeneration(expectedGeneration)
+            response
+        } catch (error: Throwable) {
+            response.close()
+            throw error
+        }
+    }
+
+    private fun assertGeneration(expectedGeneration: Long?) {
+        if (expectedGeneration != null && !session.ownsActions(expectedGeneration)) {
+            throw IOException("Phiên TN đã thay đổi; yêu cầu đã bị hủy.")
+        }
+    }
+
     private fun raw(path: String, method: String, body: RequestBody?, token: String?, entitlementRequest: Boolean = false): okhttp3.Response {
         require(path.startsWith("/v1/"))
         val request = Request.Builder().url(base.toString().trimEnd('/') + path).method(method, body)
@@ -156,6 +232,14 @@ internal class TnServiceFailure(val statusCode: Int, val errorCode: String?) : I
             "LIVE_DATA_PROVIDER_REQUIRED", "AI_SEARCH_CONFIG_REQUIRED" -> "TN chưa có nguồn dữ liệu trực tiếp cho thông tin này."
             "AI_INVALID_TOOL" -> "AI chưa tạo được thao tác hợp lệ. TN chưa thực hiện thao tác."
             "FEATURE_NOT_AVAILABLE" -> "Tính năng này chưa thuộc quyền sử dụng của tài khoản hiện tại."
+            "ADDRESS_BOOK_FULL" -> "Sổ địa chỉ đã đủ 20 mục. Hãy xóa một địa chỉ rồi thử lại."
+            "ADDRESS_NAME_EXISTS" -> "Tên địa chỉ đã được sử dụng. Hãy chọn tên khác."
+            "INVALID_ADDRESS_NAME", "INVALID_ADDRESS", "INVALID_COORDINATES" -> "Thông tin địa chỉ chưa hợp lệ. Kiểm tra tên, địa chỉ và tọa độ rồi thử lại."
+            "ADDRESS_NOT_FOUND" -> "Không tìm thấy địa chỉ đã lưu. Hãy tải lại danh sách."
+            "DEVICE_ALREADY_REGISTERED" -> "Thiết bị này đã có phiên TN. Hãy khôi phục phiên đã lưu hoặc đăng nhập tài khoản hiện có."
+            "GUEST_SESSION_CHANGED", "DEVICE_OWNERSHIP_REQUIRED" -> "Phiên tạm thời hoặc quyền sở hữu thiết bị đã thay đổi. Hãy thử lại trên thiết bị này."
+            "PROVIDER_CONFIG_INVALID", "PROVIDER_NOT_CONFIGURED", "ZALO_EGRESS_UNAVAILABLE", "ZALO_REGION_RESTRICTED" -> "Đăng nhập Zalo chưa sẵn sàng trên máy chủ TN. Hãy thử lại sau hoặc dùng tài khoản TN."
+            "TN_CAPABILITY_UNAVAILABLE", "DRIVING_DISABLED", "MANAGED_NEWS_DISABLED" -> "Tính năng này hiện đang tắt hoặc chưa sẵn sàng trên máy chủ TN."
             "INVALID_TIMEZONE" -> "Múi giờ thiết bị chưa hợp lệ. Kiểm tra cài đặt ngày giờ rồi thử lại."
             "CONFIRMATION_EXPIRED", "CONFIRMATION_USED", "CONFIRMATION_RETIRED" -> "Xác nhận đã hết hiệu lực. Vui lòng gửi lại yêu cầu."
             else -> null

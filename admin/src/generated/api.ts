@@ -453,6 +453,13 @@ export interface TrafficStatusResponse {
   "status": string;
 }
 
+export interface TrafficConfig {
+  "enabled": boolean;
+  "configured": boolean;
+  "status": string;
+  "reason": string;
+}
+
 export interface AssistantTrafficUploadRequest {
   "request_id": string;
   "action_id": string;

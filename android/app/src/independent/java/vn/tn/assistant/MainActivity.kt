@@ -174,6 +174,7 @@ class MainActivity : Activity() {
     private var setupStep: Int? = null
     private var setupSurface: TnOnboardingSurface? = null
     private var authenticationBusy = false
+    private var guestBusy = false
     private var authPageRevision = 0
     private var authSurface: TnOnboardingSurface? = null
     private var permissionSettingsStep: Int? = null
@@ -185,6 +186,7 @@ class MainActivity : Activity() {
     private var narrationCue: String? = null
     private val welcomeClickGate = ClickGate()
     private var authMode = "choice"
+    private var guestButton: Button? = null
     private var zaloFromSettings = false
     private var zaloAttempt: JSONObject? = null
     @Volatile private var zaloRevision = 0
@@ -198,6 +200,10 @@ class MainActivity : Activity() {
     private var zaloBrowser: WebView? = null
     private var zaloWebSurface: TnZaloWebSurface? = null
     private var zaloEndDialog: AlertDialog? = null
+    private var premiumOrderSession: vn.tn.assistant.api.TnPremiumPaymentPolicy.OrderSession? = null
+    private var premiumPaymentDialog: AlertDialog? = null
+    private var premiumPaymentRevision = 0L
+    private var premiumPaymentBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -317,6 +323,9 @@ class MainActivity : Activity() {
 
     private fun acceptSession(response: JSONObject) {
         val hadSession = !accessToken.isNullOrBlank()
+        premiumPaymentRevision++
+        premiumPaymentBusy = false
+        premiumOrderSession = null
         // Account replacement retires permission continuations before the new
         // session becomes visible to any delayed Android callback.
         commandRevision.incrementAndGet()
@@ -427,12 +436,10 @@ class MainActivity : Activity() {
     private fun overlayGranted() = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
     private fun missingSetupPermissions(): List<String> = buildList {
         fun granted(permission: String) = ContextCompat.checkSelfPermission(this@MainActivity, permission) == PackageManager.PERMISSION_GRANTED
+        // Voice onboarding is intentionally microphone-first. Weather and traffic
+        // request location at the moment the user invokes those features instead
+        // of blocking the core assistant setup.
         if (!granted(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
-        // Approximate location is sufficient for the weather feature; respect the user's choice.
-        if (!granted(Manifest.permission.ACCESS_COARSE_LOCATION) && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
     }
 
     private fun renderSetup(step: Int, message: String = "") {
@@ -495,6 +502,29 @@ class MainActivity : Activity() {
                 }
             })
         setupSurface = surface
+        if (selected == 4 && accessToken.isNullOrBlank()) {
+            val anonymousStatus = label("Bạn có thể dùng tài khoản tạm thời và đăng ký hoặc liên kết Zalo sau.").apply {
+                setTextColor(Color.LTGRAY)
+                gravity = Gravity.CENTER
+            }
+            val accountOptions = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(anonymousStatus)
+                val anonymous = button("TIẾP TỤC KHÔNG ĐĂNG KÝ") { beginGuestSession(anonymousStatus) }
+                anonymous.setTextColor(Color.rgb(170, 220, 240))
+                guestButton = anonymous
+                addView(anonymous)
+                addView(button("ĐĂNG NHẬP TÀI KHOẢN TN") {
+                    authMode = "login"
+                    renderAuth()
+                })
+                addView(button("TẠO TÀI KHOẢN TN") {
+                    authMode = "register"
+                    renderAuth()
+                })
+            }
+            surface.setContent(accountOptions)
+        }
         surface.setOverflowAction(if (selected == 4) ({ beginZalo(presentation = "pairing") }) else null)
         setContentView(surface)
         val cues = arrayOf("start", "permission", "notification", "overlay", "account", "finish")
@@ -613,7 +643,7 @@ class MainActivity : Activity() {
     private fun showPermissionDeferral(step: Int) {
         narrator.interrupt()
         val detail = when (step) {
-            1 -> "Micro dùng khi bạn nhấn Nói; vị trí dùng cho yêu cầu thời tiết. Bạn có thể cấp sau trong Cài đặt Android."
+            1 -> "Micro dùng khi bạn nhấn Nói. Quyền vị trí chỉ được hỏi khi bạn sử dụng thời tiết hoặc cảnh báo giao thông; bạn có thể cấp sau trong Cài đặt Android."
             2 -> "TN chưa thể điều khiển trình phát nhạc. Giọng hướng dẫn vẫn hoạt động khi không cấp quyền này."
             else -> "TN chưa thể hiển thị nút mở trợ lý trên ứng dụng khác. Bạn vẫn có thể mở TN từ màn hình chính."
         }
@@ -643,6 +673,7 @@ class MainActivity : Activity() {
         authPageRevision++
         setupStep = 4
         setupWindow(showNavigation = true)
+        guestButton = null
         if (authMode == "choice") {
             val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val icon = ImageView(this).apply {
@@ -659,10 +690,14 @@ class MainActivity : Activity() {
             }
             form.addView(icon, LinearLayout.LayoutParams(dp(90), dp(90)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(18) })
             form.addView(button("ĐĂNG NHẬP BẰNG ZALO") { beginZalo() })
-            val status = label(message.ifBlank { "Chọn tài khoản TN hoặc đăng nhập bằng Zalo để tiếp tục." }).apply { setTextColor(Color.LTGRAY); gravity = Gravity.CENTER }
+            val status = label(message.ifBlank { "Chọn tài khoản TN, đăng nhập bằng Zalo hoặc tiếp tục với tài khoản tạm thời." }).apply { setTextColor(Color.LTGRAY); gravity = Gravity.CENTER }
             form.addView(status); statusView = status
             val surface = TnOnboardingSurface(this, 4, "Đăng nhập TN Assistant", "Đăng nhập để có trải nghiệm cá nhân hóa tốt nhất",
                 "TÀI KHOẢN TN", { authMode = "login"; renderAuth() }, "TẠO TÀI KHOẢN TN", { authMode = "register"; renderAuth() })
+            val anonymous = button("TIẾP TỤC KHÔNG ĐĂNG KÝ") { beginGuestSession(status) }
+            anonymous.setTextColor(Color.rgb(170, 220, 240))
+            guestButton = anonymous
+            form.addView(anonymous)
             surface.setContent(form); authSurface = surface
             setContentView(surface); attachGuidance(surface, "choice")
             return
@@ -1064,6 +1099,50 @@ class MainActivity : Activity() {
         } catch (_: Exception) { status("Chưa điều khiển được trình phát. Kiểm tra quyền truy cập thông báo.") }
     }
 
+    private fun beginGuestSession(status: TextView? = null) {
+        if (guestBusy || authenticationBusy || isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("Tiếp tục với tài khoản tạm thời?")
+            .setMessage("TN sẽ tạo một tài khoản tạm thời gắn với thiết bị này để bạn dùng các tính năng cơ bản. Bạn có thể đăng ký hoặc liên kết Zalo sau; dữ liệu vẫn thuộc phiên TN hiện tại.")
+            .setNegativeButton("HỦY", null)
+            .setPositiveButton("TIẾP TỤC") { _, _ -> createGuestSession(status) }
+            .show()
+    }
+
+    private fun createGuestSession(status: TextView? = null) {
+        if (guestBusy || isFinishing || isDestroyed) return
+        val revision = authPageRevision
+        val owner = sessionStore.actionGeneration()
+        guestBusy = true
+        guestButton?.isEnabled = false
+        status?.text = "Đang tạo tài khoản tạm thời…"
+        worker.execute {
+            val result = runCatching { voiceBackend.guestSession(deviceId, deviceName()) }
+            main.post {
+                guestBusy = false
+                guestButton?.isEnabled = true
+                if (isFinishing || isDestroyed || authPageRevision != revision || setupStep != 4 ||
+                    sessionStore.actionGeneration() != owner) {
+                    result.getOrNull()?.let(::discardSession)
+                    return@post
+                }
+                result.onSuccess { session ->
+                    try {
+                        acceptSession(session)
+                        authMode = "choice"
+                        if (setupCompleted()) renderHome() else renderSetup(5)
+                        recordEvent("guest_session_started")
+                    } catch (_: Exception) {
+                        discardSession(session)
+                        status?.text = "Không lưu được phiên tạm thời an toàn. Hãy thử lại."
+                    }
+                }.onFailure { error ->
+                    status?.text = error.message ?: "Không tạo được tài khoản tạm thời. Hãy thử lại."
+                }
+            }
+        }
+    }
+
     private fun authenticate(username: String, password: String, name: String, register: Boolean) {
         if (authenticationBusy) return
         if (username.isBlank() || password.isBlank()) {
@@ -1113,6 +1192,11 @@ class MainActivity : Activity() {
         welcomeRevision.incrementAndGet()
         guideSurface = null
         userSettings = null
+        premiumPaymentRevision++
+        premiumPaymentBusy = false
+        premiumOrderSession = null
+        premiumPaymentDialog?.dismiss()
+        premiumPaymentDialog = null
         zaloFromSettings = false
         closeZaloBrowser()
         narrator.interrupt()
@@ -1625,10 +1709,17 @@ class MainActivity : Activity() {
             "guide" -> renderGuide()
             "support-email" -> runCatching { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:support@tnfastvn.com"))) }
             "wake" -> setWakeEnabled(!TnWakeService.consented(this))
-            "news" -> loadUserPage(key)
+            "news", "news-sources", "addresses" -> loadUserPage(key)
             "activation-code" -> showActivationCodeDialog()
+            "address-add" -> showSavedAddressDialog()
             "devices", "history", "premium", "diagnostics", "support" -> loadUserPage(key)
-            else -> if (key.startsWith("play-news:")) {
+            else -> if (key.startsWith("premium-product:")) {
+                createSandboxOrder(key.substringAfter(':').trim())
+            } else if (key.startsWith("news-source:")) {
+                openNewsSource(key.substringAfter(':').trim())
+            } else if (key.startsWith("address-delete:")) {
+                deleteSavedAddress(key.substringAfter(':').trim())
+            } else if (key.startsWith("play-news:")) {
                 val newsID = key.substringAfter(':').trim()
                 if (newsID.isBlank()) status("Bản tin TN không hợp lệ.")
                 else sendCommand("đọc bản tin TN", newsID)
@@ -1647,6 +1738,234 @@ class MainActivity : Activity() {
             ?.let { outState.putBundle("tn_settings_ui", it) }
         pendingReleaseInstall?.let { outState.putString(PENDING_RELEASE_INSTALL_STATE, it.savedState()) }
         super.onSaveInstanceState(outState)
+    }
+
+    private fun openNewsSource(rawUrl: String) {
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
+        if (uri == null || !vn.tn.assistant.api.TnNewsSourcePolicy.isSafePublisherUrl(rawUrl)) {
+            status("Nguồn tin không hợp lệ hoặc chưa được xác minh.")
+            return
+        }
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+            .onFailure { status("Thiết bị chưa mở được trang nguồn tin.") }
+    }
+
+    private fun showSavedAddressDialog() {
+        val surface = userSettings ?: return
+        val name = EditText(this).apply { hint = "Tên gợi nhớ"; setSingleLine(true) }
+        val address = EditText(this).apply { hint = "Địa chỉ"; minLines = 2; gravity = Gravity.TOP; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        val lat = EditText(this).apply { hint = "Vĩ độ (tùy chọn)"; setSingleLine(true); inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED }
+        val lon = EditText(this).apply { hint = "Kinh độ (tùy chọn)"; setSingleLine(true); inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(8), 0) }
+        form.addView(name); form.addView(address); form.addView(lat); form.addView(lon)
+        val dialog = AlertDialog.Builder(this).setTitle("Thêm địa chỉ đã lưu").setView(form)
+            .setNegativeButton("HỦY", null).setPositiveButton("LƯU", null).create()
+        dialog.setOnShowListener {
+            val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            var busy = false
+            button.setOnClickListener {
+                if (busy) return@setOnClickListener
+                val input = runCatching { vn.tn.assistant.api.TnSavedAddressPolicy.input(name.text.toString(), address.text.toString(), lat.text.toString(), lon.text.toString()) }
+                val value = input.getOrElse { name.error = it.message ?: "Địa chỉ chưa hợp lệ."; return@setOnClickListener }
+                val owner = sessionStore.actionGeneration(); busy = true; button.isEnabled = false
+                worker.execute {
+                    val result = if (!sessionStore.ownsActions(owner)) {
+                        Result.failure(IOException("Phiên TN đã thay đổi; yêu cầu đã bị hủy."))
+                    } else runCatching { voiceBackend.createSavedAddress(value, owner) }
+                    main.post {
+                        if (isFinishing || isDestroyed || !sessionStore.ownsActions(owner)) return@post
+                        if (result.isSuccess) { dialog.dismiss(); loadUserPage("addresses") }
+                        else { busy = false; button.isEnabled = true; address.error = result.exceptionOrNull()?.message ?: "Không lưu được địa chỉ." }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun deleteSavedAddress(id: String) {
+        val surface = userSettings ?: return
+        if (!vn.tn.assistant.api.TnSavedAddressPolicy.isValidId(id)) { surface.loadError("Địa chỉ TN không hợp lệ."); return }
+        val owner = sessionStore.actionGeneration()
+        surface.saving(true)
+        worker.execute {
+            val result = if (!sessionStore.ownsActions(owner)) {
+                Result.failure(IOException("Phiên TN đã thay đổi; yêu cầu đã bị hủy."))
+            } else runCatching { voiceBackend.deleteSavedAddress(id, owner) }
+            main.post {
+                if (isFinishing || isDestroyed || !sessionStore.ownsActions(owner)) return@post
+                surface.saving(false)
+                result.onSuccess { loadUserPage("addresses") }.onFailure { surface.loadError(it.message ?: "Không xóa được địa chỉ.") }
+            }
+        }
+    }
+
+    private fun createSandboxOrder(productId: String) {
+        val surface = userSettings ?: return
+        if (!vn.tn.assistant.api.TnPremiumPaymentPolicy.isValidProductId(productId) ||
+            isFinishing || isDestroyed || !sessionStore.hasSession() || premiumPaymentBusy
+        ) return
+        val owner = sessionStore.actionGeneration()
+        val revision = ++premiumPaymentRevision
+        premiumPaymentBusy = true
+        surface.saving(true)
+        worker.execute {
+            val result = runCatching { voiceBackend.createSandboxOrder(productId, owner) }
+            main.post {
+                if (isFinishing || isDestroyed || userSettings !== surface ||
+                    !sessionStore.ownsActions(owner) || premiumPaymentRevision != revision
+                ) return@post
+                premiumPaymentBusy = false
+                surface.saving(false)
+                result.onSuccess { order ->
+                    val orderId = order.optString("id").trim()
+                    if (!vn.tn.assistant.api.TnPremiumPaymentPolicy.isSandboxOrder(order, orderId)) {
+                        surface.loadError("Máy chủ trả về đơn sandbox không hợp lệ.")
+                    } else {
+                        val session = vn.tn.assistant.api.TnPremiumPaymentPolicy.OrderSession(owner, orderId)
+                        premiumOrderSession = session
+                        showSandboxOrderDialog(order, session, revision)
+                        openSandboxCheckout(order, session)
+                    }
+                }.onFailure { error ->
+                    surface.loadError(error.message ?: "Không tạo được đơn sandbox.")
+                }
+            }
+        }
+    }
+
+    private fun openSandboxCheckout(
+        order: JSONObject,
+        session: vn.tn.assistant.api.TnPremiumPaymentPolicy.OrderSession,
+    ) {
+        if (!vn.tn.assistant.api.TnPremiumPaymentPolicy.owns(
+                session, sessionStore.actionGeneration(), premiumOrderSession
+            ) || !vn.tn.assistant.api.TnPremiumPaymentPolicy.isSandboxOrder(order, session.orderId)
+        ) return
+        val checkout = vn.tn.assistant.api.TnPremiumPaymentPolicy.validatedCheckoutUrl(
+            BuildConfig.API_BASE_URL, order.optString("checkout_url"), session.orderId
+        ) ?: return
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(checkout.toString()))) }
+            .onFailure { status("Thiết bị chưa mở được checkout sandbox của TN.") }
+    }
+
+    private fun showSandboxOrderDialog(
+        order: JSONObject,
+        session: vn.tn.assistant.api.TnPremiumPaymentPolicy.OrderSession,
+        revision: Long,
+    ) {
+        if (!vn.tn.assistant.api.TnPremiumPaymentPolicy.owns(
+                session, sessionStore.actionGeneration(), premiumOrderSession
+            ) || isFinishing || isDestroyed ||
+            !vn.tn.assistant.api.TnPremiumPaymentPolicy.isSandboxOrder(order, session.orderId)
+        ) return
+        val status = TextView(this).apply { setPadding(dp(8), dp(8), dp(8), dp(8)); textSize = 15f }
+        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(8), 0) }
+        details.addView(status)
+        val checkout = vn.tn.assistant.api.TnPremiumPaymentPolicy.validatedCheckoutUrl(
+            BuildConfig.API_BASE_URL, order.optString("checkout_url"), session.orderId
+        )
+        lateinit var paid: Button
+        lateinit var failed: Button
+        lateinit var cancelled: Button
+        val open = button("MỞ CHECKOUT SANDBOX") {
+            if (checkout != null) openSandboxCheckout(order, session)
+            else status("Checkout sandbox không hợp lệ hoặc khác nguồn TN.")
+        }
+        details.addView(open)
+        val controls = { listOf(open, paid, failed, cancelled) }
+        paid = button("ĐÁNH DẤU PAID (SANDBOX)") {
+            updateSandboxOrder(order, session, revision, "paid", status, controls())
+        }
+        failed = button("ĐÁNH DẤU FAILED (SANDBOX)") {
+            updateSandboxOrder(order, session, revision, "failed", status, controls())
+        }
+        cancelled = button("ĐÁNH DẤU CANCELLED (SANDBOX)") {
+            updateSandboxOrder(order, session, revision, "cancelled", status, controls())
+        }
+        details.addView(paid); details.addView(failed); details.addView(cancelled)
+        fun render(value: JSONObject) {
+            status.text = "Đơn ${session.orderId} · ${vn.tn.assistant.api.TnPremiumPaymentPolicy.formatAmount(value.optLong("amount", 0), value.optString("currency"))}\n" +
+                vn.tn.assistant.api.TnPremiumPaymentPolicy.statusLabel(value.optString("status"))
+            val pending = vn.tn.assistant.api.TnPremiumPaymentPolicy.normalizeStatus(value.optString("status")) == "pending"
+            controls().forEach { it.isEnabled = pending && !premiumPaymentBusy }
+            open.isEnabled = checkout != null && !premiumPaymentBusy
+        }
+        render(order)
+        val dialog = AlertDialog.Builder(this).setTitle("Checkout Premium SANDBOX")
+            .setMessage("Không thu tiền thật. Các nút paid/failed/cancelled chỉ gọi trạng thái sandbox explicit; entitlement chỉ do máy chủ xác nhận.")
+            .setView(details).setNegativeButton("ĐÓNG", null).create()
+        dialog.setOnDismissListener {
+            if (premiumPaymentDialog === dialog) premiumPaymentDialog = null
+            if (premiumOrderSession === session) premiumPaymentBusy = false
+        }
+        premiumPaymentDialog = dialog
+        dialog.show()
+    }
+
+    private fun updateSandboxOrder(
+        order: JSONObject,
+        session: vn.tn.assistant.api.TnPremiumPaymentPolicy.OrderSession,
+        revision: Long,
+        nextStatus: String,
+        status: TextView,
+        controls: List<Button>,
+    ) {
+        if (!vn.tn.assistant.api.TnPremiumPaymentPolicy.isSandboxMutationStatus(nextStatus) ||
+            !vn.tn.assistant.api.TnPremiumPaymentPolicy.owns(
+                session, sessionStore.actionGeneration(), premiumOrderSession
+            ) || premiumPaymentBusy ||
+            vn.tn.assistant.api.TnPremiumPaymentPolicy.normalizeStatus(order.optString("status")) != "pending"
+        ) return
+        premiumPaymentBusy = true
+        controls.forEach { it.isEnabled = false }
+        status.text = "Đang cập nhật sandbox…"
+        worker.execute {
+            val result = runCatching { voiceBackend.setSandboxOrderStatus(session.orderId, nextStatus, session.ownerGeneration) }
+            main.post {
+                if (isFinishing || isDestroyed || !sessionStore.ownsActions(session.ownerGeneration) ||
+                    premiumPaymentRevision != revision || premiumOrderSession != session
+                ) return@post
+                premiumPaymentBusy = false
+                result.onSuccess { updated ->
+                    if (!vn.tn.assistant.api.TnPremiumPaymentPolicy.isSandboxOrder(updated, session.orderId)) {
+                        status.text = "Máy chủ trả về đơn sandbox không hợp lệ."
+                        controls.forEach { it.isEnabled = false }
+                        return@onSuccess
+                    }
+                    order.keys().asSequence().toList().forEach { order.remove(it) }
+                    updated.keys().forEach { key -> order.put(key, updated.opt(key)) }
+                    status.text = "Đơn ${session.orderId} · ${vn.tn.assistant.api.TnPremiumPaymentPolicy.statusLabel(updated.optString("status"))}"
+                    controls.forEach { it.isEnabled = false }
+                    if (nextStatus == "paid") refreshAccountAfterSandboxPayment(session)
+                }.onFailure {
+                    status.text = it.message ?: "Không cập nhật được trạng thái sandbox."
+                    controls.forEach { it.isEnabled = true }
+                }
+            }
+        }
+    }
+
+    private fun refreshAccountAfterSandboxPayment(
+        session: vn.tn.assistant.api.TnPremiumPaymentPolicy.OrderSession,
+    ) {
+        val owner = session.ownerGeneration
+        worker.execute {
+            val account = runCatching { voiceBackend.json("/v1/me", expectedGeneration = owner) }.getOrNull()
+            main.post {
+                if (isFinishing || isDestroyed || !sessionStore.ownsActions(owner) ||
+                    premiumOrderSession != session
+                ) return@post
+                if (account != null) {
+                    val generation = vn.tn.assistant.ui.TnFloatingAccountPlan.generation()
+                    vn.tn.assistant.ui.TnFloatingAccountPlan.update(this, account, generation)
+                    userSettings?.takeIf { it.isAttachedToWindow }?.account(account)
+                    status("Máy chủ đã xác nhận trạng thái tài khoản sau sandbox paid.")
+                } else {
+                    status("Đơn đã paid sandbox nhưng chưa tải lại được tài khoản.")
+                }
+            }
+        }
     }
 
     private fun showActivationCodeDialog() {
@@ -1712,15 +2031,23 @@ class MainActivity : Activity() {
             "history" -> "/v1/history"
             "premium" -> "/v1/products"
             "news" -> "/v1/news/managed"
+            "news-sources" -> "/v1/news/sources"
+            "addresses" -> "/v1/addresses"
             "diagnostics" -> "/v1/health"
             else -> "/v1/config"
         }
         worker.execute {
             val result = try {
-                val data = if (key == "diagnostics") {
+                val data = if (key == "addresses") {
+                    voiceBackend.savedAddressesResponse(owner)
+                } else if (key == "diagnostics") {
                     val health = api("/v1/health", null, token = null)
                     val readiness = api("/v1/ready", null, token = null)
+                    val capabilityResult = runCatching { api("/v1/capabilities", null) }
+                    val capabilities = capabilityResult.getOrElse { JSONObject() }
                     JSONObject().put("health", health).put("readiness", readiness)
+                        .put("capabilities", capabilities)
+                        .put("capabilities_error", capabilityResult.exceptionOrNull()?.message ?: "")
                 } else api(path, null)
                 Result.success(data)
             } catch (error: Exception) {
@@ -1891,7 +2218,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun sendCommand(text: String, managedNewsID: String? = null) {
+    private fun sendCommand(text: String) = sendCommand(text, null as String?)
+
+    private fun sendCommand(text: String, managedNewsID: String?) {
         val command = text.trim()
         if (command.isBlank()) {
             status("Nhập hoặc đọc một lệnh trước.")
@@ -2357,7 +2686,7 @@ class MainActivity : Activity() {
         } catch (_: SecurityException) { null }
     }
 
-    private fun isWeather(text: String) = text.contains("thời tiết", true) || text.contains("nhiệt độ", true) || text.contains("trời hôm nay", true)
+    private fun isWeather(text: String) = vn.tn.assistant.api.TnWeatherRequestPolicy.isWeatherRequest(text)
 
     private fun readBounded(input: InputStream, maximum: Int): ByteArray {
         val output = ByteArrayOutputStream(minOf(maximum, 64 * 1024))
@@ -2533,6 +2862,11 @@ class MainActivity : Activity() {
         wakeRevision++
         wakePermissionPending = null
         wakeStartWhenResumed = null
+        premiumPaymentRevision++
+        premiumPaymentBusy = false
+        premiumOrderSession = null
+        premiumPaymentDialog?.dismiss()
+        premiumPaymentDialog = null
         dismissActionConfirmation()
         vn.tn.assistant.api.TnAssistantConversation.shared.retire(sessionStore.actionGeneration())
         TnWakeService.disable(this)
