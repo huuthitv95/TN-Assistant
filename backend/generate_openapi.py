@@ -145,7 +145,7 @@ route('/v1/devices','get','DeviceList');route('/v1/devices/{id}','delete')
 route('/v1/settings','get','Settings',description='Authenticated account settings. agent_voice is south or north; south is the response fallback when no valid voice choice has been saved. Reading settings does not persist that fallback.')
 route('/v1/settings','put','Settings','Settings',description='Authenticated partial settings update. agent_voice accepts only exact south or north strings; invalid values reject the entire update with INVALID_SETTINGS. Omitted agent_voice preserves the saved choice and does not select the response default.')
 for path in ['config','welcome']:route('/v1/'+path,'get',O)
-route('/v1/traffic/config','get','TrafficConfig',description='Authenticated traffic readiness snapshot. enabled is true only when the managed runtime has enabled data and verified coverage; configured does not imply ready.')
+route('/v1/traffic/config','get','TrafficConfig',description='Authenticated traffic readiness snapshot. enabled is true only when managed data has passed an explicit coverage acceptance gate; configured and PARTIAL do not imply usable traffic.')
 route('/v1/welcome/rule','get',O,description='Owner-scoped startup welcome rules from the configured provider. No fabricated rule fallback.')
 driving_area_request=obj({
  'lat':{'type':'number','minimum':-90,'maximum':90},

@@ -35,7 +35,7 @@
 | AUTH-004 | Account replacement and stale callback cancellation | IN_PROGRESS | `MainActivity.kt`, `TnVoiceBackendClient.kt`, `TnSpeechStreamSession.kt` | Request retry, WebSocket refresh/reconnect and PCM/audio work now carry owner-generation guards; race instrumentation remains to be added. |
 | CAP-001 | Health/readiness separation | VERIFIED | `backend/http.go`, `independent_runtime.go`, `TnUserSettingsSurface.kt` | Readiness 503 and provider labels covered; production readiness expires and needs live smoke. |
 | CAP-002 | Authenticated capabilities snapshot | IMPLEMENTED_UNVERIFIED | `TnCapabilitySnapshot.kt`, `/v1/capabilities`, Settings diagnostics | Parser/unit/UI wiring exists; full provider/status staging matrix remains. |
-| CAP-003 | Traffic configuration authority | IMPLEMENTED_UNVERIFIED | `backend/http.go`, `TrafficConfig` OpenAPI schema | Independent/managed authority and verified-coverage semantics require hardening. |
+| CAP-003 | Traffic configuration authority | IN_PROGRESS | `backend/http.go`, `TrafficConfig` OpenAPI schema | Independent runtime now reports `PARTIAL` without enabling traffic; one authoritative runtime source and explicit coverage acceptance gate remain. |
 | CAP-004 | Provider configured/verified/stale/blocked vocabulary | IMPLEMENTED_UNVERIFIED | `independent_runtime.go`, `TnReadinessDisplay.kt` | Zalo and external providers need real verification evidence. |
 
 ## Feature parity checklist

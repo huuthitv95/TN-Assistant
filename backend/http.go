@@ -650,7 +650,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p *Principal) error
 			} else {
 				var count int
 				if err := s.db.QueryRow("SELECT count(*) FROM managed_roads").Scan(&count); err == nil && count > 0 {
-					m["enabled"], m["status"], m["reason"] = true, "PARTIAL", "coverage_and_speed_unknowns_must_be_disclosed_per_request"
+					// Presence of rows is not verified coverage. Keep the feature
+					// disabled until an explicit coverage acceptance gate exists.
+					m["enabled"], m["status"], m["reason"] = false, "PARTIAL", "coverage_and_speed_unknowns_must_be_disclosed_per_request"
+
 				} else {
 					m["status"], m["reason"] = "NOT_READY", "enabled_but_licensed_data_or_runtime_acceptance_missing"
 				}

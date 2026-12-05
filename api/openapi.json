@@ -1048,7 +1048,7 @@
     "/v1/traffic/config": {
       "get": {
         "operationId": "get_v1_traffic_config",
-        "description": "Authenticated traffic readiness snapshot. enabled is true only when the managed runtime has enabled data and verified coverage; configured does not imply ready.",
+        "description": "Authenticated traffic readiness snapshot. enabled is true only when managed data has passed an explicit coverage acceptance gate; configured and PARTIAL do not imply usable traffic.",
         "responses": {
           "200": {
             "description": "Success",
