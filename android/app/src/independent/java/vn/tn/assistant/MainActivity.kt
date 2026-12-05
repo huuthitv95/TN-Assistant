@@ -178,6 +178,7 @@ class MainActivity : Activity() {
     private var authPageRevision = 0
     private var authSurface: TnOnboardingSurface? = null
     private var permissionSettingsStep: Int? = null
+    private var audioPermissionPending: TnPermissionOperation? = null
     private var returnFromSettingsToHome = false
     private var returnToUserSettingsFromPermission = false
     private var restoredUserSettings: Bundle? = null
@@ -349,6 +350,7 @@ class MainActivity : Activity() {
         // session becomes visible to any delayed Android callback.
         commandRevision.incrementAndGet()
         pendingLocationPermission = null
+        audioPermissionPending = null
         bootWelcomePermissionRevision++
         bootWelcomePermissionPending = null
         if (hadSession) {
@@ -2570,7 +2572,10 @@ class MainActivity : Activity() {
         welcomeRevision.incrementAndGet()
         if (TnWakeService.captureNow()) { homeSurface?.setListening(true); return }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                audioPermissionPending = TnPermissionOperation(sessionStore.actionGeneration(), commandRevision.get())
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+            }
             else status("Enable microphone permission in Android Settings, then try again.")
             return
         }
@@ -2787,8 +2792,16 @@ class MainActivity : Activity() {
                     showPermissionDeferral(1)
                 }
             }
-            REQUEST_AUDIO -> if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startVoice()
+            REQUEST_AUDIO -> {
+                val pending = audioPermissionPending
+                audioPermissionPending = null
+                val current = TnPermissionCallbackPolicy.isCurrent(
+                    pending, sessionStore.actionGeneration(), commandRevision.get(), !isFinishing && !isDestroyed,
+                )
+                if (!current) return
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startVoice()
                 else status("Bạn chưa cấp quyền micro; TN chưa ghi âm.")
+            }
             REQUEST_LOCATION -> {
                 val pending = pendingLocationPermission
                 pendingLocationPermission = null
@@ -2877,6 +2890,7 @@ class MainActivity : Activity() {
     private fun clearSession() {
         commandRevision.incrementAndGet()
         pendingLocationPermission = null
+        audioPermissionPending = null
         welcomeRevision.incrementAndGet()
         bootWelcomePermissionRevision++
         bootWelcomePermissionPending = null
