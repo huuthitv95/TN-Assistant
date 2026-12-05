@@ -19,7 +19,7 @@ internal class TnManagedPodcastPlayer(
     private val advancedPlayback: () -> Boolean,
     private val pauseOutput: () -> AutoCloseable = { AutoCloseable { } },
 ) {
-    fun execute(payload: JSONObject, details: JSONObject, active: () -> Boolean): String {
+    fun execute(payload: JSONObject, details: JSONObject, active: () -> Boolean, expectedGeneration: Long? = null): String {
         if (!active()) return "cancelled"
         val link = payload.optString("link").trim()
         if (link.isBlank()) return failure(details, "podcast_link_missing")
@@ -32,7 +32,7 @@ internal class TnManagedPodcastPlayer(
         val cancelled = AtomicBoolean(false)
         val playbackCompleted = AtomicBoolean(false)
         try {
-            val audio = backend.managedNewsAudio(link)
+            val audio = backend.managedNewsAudio(link, expectedGeneration)
             if (!active()) return "cancelled"
             file = File.createTempFile("tn-news-", ".${audio.second}", context.cacheDir)
             file.writeBytes(audio.first)

@@ -78,11 +78,11 @@ internal class TnVoiceBackendClient(context: Context) {
         ))
     }
 
-    fun pcm(bytes: ByteArray): JSONObject {
+    fun pcm(bytes: ByteArray, expectedGeneration: Long? = null): JSONObject {
         require(bytes.isNotEmpty() && bytes.size <= 16000 * 2 * 15)
-        return decode(send("/v1/speech/decode?sample_rate=16000&channels=1", "POST", bytes.toRequestBody("audio/pcm".toMediaType())))
+        return decode(send("/v1/speech/decode?sample_rate=16000&channels=1", "POST", bytes.toRequestBody("audio/pcm".toMediaType()), expectedGeneration = expectedGeneration))
     }
-    fun speechStream(token: String, onPartial: (String) -> Unit = {}): TnSpeechStreamSession {
+    fun speechStream(token: String, ownerGeneration: Long? = null, onPartial: (String) -> Unit = {}): TnSpeechStreamSession {
         require(token.isNotBlank())
         val httpUrl = base.newBuilder().encodedPath("/v1/speech/stream").build().toString()
         val wsUrl = when {
@@ -91,20 +91,31 @@ internal class TnVoiceBackendClient(context: Context) {
             else -> throw IOException("Địa chỉ dịch vụ TN không hợp lệ")
         }
         return TnSpeechStreamSession(streamClient, wsUrl, token, BuildConfig.VERSION_NAME,
-            refresh = { failed -> session.refreshAfterUnauthorized(failed, ::refresh) }, onPartial = onPartial)
+            refresh = { failed ->
+                if (ownerGeneration != null && !session.ownsActions(ownerGeneration)) {
+                    throw IOException("Phiên TN đã thay đổi; luồng nhận dạng đã bị hủy.")
+                }
+                session.refreshAfterUnauthorized(failed, ::refresh)
+            }, onPartial = onPartial, ownerActive = {
+                ownerGeneration == null || session.ownsActions(ownerGeneration)
+            })
     }
-    fun audio(path: String): Pair<ByteArray, String> {
+    fun audio(path: String, expectedGeneration: Long? = null): Pair<ByteArray, String> {
+        assertGeneration(expectedGeneration)
         val target = validatedAudioUrl(path, "/v1/tts/audio/")
-        return fetchAudio(target)
+        assertGeneration(expectedGeneration)
+        return fetchAudio(target, expectedGeneration)
     }
 
     /** Fetches a published TN-managed news item without accepting arbitrary URLs. */
-    fun managedNewsAudio(path: String): Pair<ByteArray, String> {
+    fun managedNewsAudio(path: String, expectedGeneration: Long? = null): Pair<ByteArray, String> {
+        assertGeneration(expectedGeneration)
         val target = validatedAudioUrl(path, "/v1/news/managed/")
         if (!vn.tn.assistant.actions.TnManagedPodcastLink.isValidPath(target.encodedPath)) {
             throw IOException("TN từ chối địa chỉ bản tin không hợp lệ")
         }
-        return fetchAudio(target)
+        assertGeneration(expectedGeneration)
+        return fetchAudio(target, expectedGeneration)
     }
 
     private fun validatedAudioUrl(path: String, prefix: String): okhttp3.HttpUrl {
@@ -119,8 +130,8 @@ internal class TnVoiceBackendClient(context: Context) {
         return target
     }
 
-    private fun fetchAudio(target: okhttp3.HttpUrl): Pair<ByteArray, String> {
-        send(target.encodedPath, "GET", null).use { response ->
+    private fun fetchAudio(target: okhttp3.HttpUrl, expectedGeneration: Long? = null): Pair<ByteArray, String> {
+        send(target.encodedPath, "GET", null, expectedGeneration = expectedGeneration).use { response ->
             val body = response.body ?: throw IOException("Âm thanh trống")
             val extension = when (body.contentType()?.let { "${it.type}/${it.subtype}" }) {
                 "audio/mpeg" -> "mp3"

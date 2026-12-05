@@ -253,12 +253,21 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun api(path: String, payload: JSONObject?, token: String? = accessToken, method: String? = null): JSONObject {
+    private fun api(path: String, payload: JSONObject?, token: String? = accessToken, method: String? = null,
+        expectedGeneration: Long? = null): JSONObject {
+        if (expectedGeneration != null && !sessionStore.ownsActions(expectedGeneration)) {
+            throw IOException("Phiên TN đã thay đổi; yêu cầu đã bị hủy.")
+        }
         try { return apiOnce(path, payload, token, method) } catch (error: TNApiException) {
             if (error.statusCode != 401 || token == null || path.startsWith("/v1/auth/")) throw error
-            val owner = sessionStore.actionGeneration()
+            val owner = expectedGeneration ?: sessionStore.actionGeneration()
+            if (!sessionStore.ownsActions(owner)) throw IOException("Phiên TN đã thay đổi; yêu cầu đã bị hủy.")
             val next = try {
-                sessionStore.refreshAfterUnauthorized(token) { apiOnce("/v1/auth/refresh", JSONObject().put("refresh_token", it), null, "POST") }
+                if (!sessionStore.ownsActions(owner)) throw IOException("Phiên TN đã thay đổi; yêu cầu đã bị hủy.")
+                sessionStore.refreshAfterUnauthorized(token) { refreshTokenValue ->
+                    if (!sessionStore.ownsActions(owner)) throw IOException("Phiên TN đã thay đổi; yêu cầu đã bị hủy.")
+                    apiOnce("/v1/auth/refresh", JSONObject().put("refresh_token", refreshTokenValue), null, "POST")
+                }
             } catch (refreshError: TNApiException) {
                 if (refreshError.statusCode != 401 && refreshError.statusCode != 403) throw refreshError
                 main.post {
@@ -269,6 +278,7 @@ class MainActivity : Activity() {
                 }
                 throw IOException("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.")
             }
+            if (!sessionStore.ownsActions(owner)) throw IOException("Phiên TN đã thay đổi; yêu cầu đã bị hủy.")
             return apiOnce(path, payload, next, method)
         }
     }
@@ -297,15 +307,24 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun apiAudio(path: String, token: String): File {
+    private fun apiAudio(path: String, token: String, ownerGeneration: Long? = null): File {
+        if (ownerGeneration != null && !sessionStore.ownsActions(ownerGeneration)) {
+            throw IOException("Phiên TN đã thay đổi; âm thanh đã bị hủy.")
+        }
         val base = BuildConfig.API_BASE_URL.toHttpUrl()
         val target = base.resolve(path) ?: throw IOException("Địa chỉ âm thanh không hợp lệ")
-        if (target.scheme != "https" || target.host != base.host || target.port != base.port ||
-            target.username.isNotEmpty() || target.password.isNotEmpty() || !target.encodedPath.startsWith("/v1/tts/audio/")) {
+        val localDebug = base.host == "127.0.0.1" || base.host == "localhost" || base.host == "10.0.2.2"
+        if (target.scheme != base.scheme || (target.scheme != "https" && !localDebug) ||
+            target.host != base.host || target.port != base.port ||
+            target.username.isNotEmpty() || target.password.isNotEmpty() || target.query != null ||
+            target.fragment != null || !target.encodedPath.startsWith("/v1/tts/audio/")) {
             throw IOException("TN từ chối địa chỉ âm thanh ngoài dịch vụ")
         }
         val request = Request.Builder().url(target).header("Authorization", "Bearer $token").get().build()
         client.newCall(request).execute().use { response ->
+            if (ownerGeneration != null && !sessionStore.ownsActions(ownerGeneration)) {
+                throw IOException("Phiên TN đã thay đổi; âm thanh đã bị hủy.")
+            }
             if (!response.isSuccessful) throw IOException("Không tải được âm thanh TN (${response.code})")
             val body = response.body ?: throw IOException("Audio response is empty")
             val audioType = body.contentType()?.let { "${it.type}/${it.subtype}" }
@@ -1293,7 +1312,7 @@ class MainActivity : Activity() {
                 }
                 val text = message?.takeIf { it.isNotBlank() && it.length <= 500 } ?: return@execute
                 val playbackActive = { active() && preferences.getBoolean("welcome_enabled", true) }
-                if (playbackActive() && playSpeech(text, accessToken ?: token, playbackActive) && playbackActive()) {
+                if (playbackActive() && playSpeech(text, accessToken ?: token, playbackActive, owner) && playbackActive()) {
                     preferences.edit().putString(playedKey, day)
                         .putString(TnBootWelcomeReceiver.KEY_LAST_PLAYED_DAY, day).commit()
                 }
@@ -2257,7 +2276,7 @@ class MainActivity : Activity() {
                     payload.put("lat", location.latitude).put("lon", location.longitude)
                 }
                 if (!managedNewsID.isNullOrBlank()) payload.put("managed_news_id", managedNewsID)
-                val response = api("/v1/assistant/text", payload, token)
+                val response = api("/v1/assistant/text", payload, token, expectedGeneration = owner)
                 if (!active()) return@execute
                 handleAssistantResponse(response, token, owner, active)
             } catch (error: Exception) {
@@ -2277,7 +2296,7 @@ class MainActivity : Activity() {
             throw IOException("Chưa nhận được thông tin xác nhận hợp lệ. Vui lòng gửi lại yêu cầu.")
         val executable = if (needsConfirmation) vn.tn.assistant.actions.TnActionConfirmation.speechOnly(response) else response
         main.post { if (active()) status(response.optString("utterance", "TN đã nhận lệnh.")) }
-        val summary = executeDirectives(executable, response.optString("request_id"), token, active)
+        val summary = executeDirectives(executable, response.optString("request_id"), token, owner, active)
         main.post {
             if (active() && !summary.cancelled) {
                 if (needsConfirmation) showPendingConfirmation()
@@ -2342,16 +2361,16 @@ class MainActivity : Activity() {
             try {
                 if (!active() || !resumed) return@execute
                 val token = accessToken ?: throw IOException("Phiên TN đã hết hạn")
-                val response = api("/v1/assistant/text", payload, token)
+                val response = api("/v1/assistant/text", payload, token, expectedGeneration = owner)
                 if (!resumed) return@execute
                 handleAssistantResponse(response, token, owner, active)
             } catch (error: Exception) { main.post { if (active()) status(error.message ?: "Chưa thực hiện được yêu cầu đã xác nhận.") } }
         }
     }
 
-    private fun executeDirectives(response: JSONObject, requestId: String, token: String, active: () -> Boolean) =
+    private fun executeDirectives(response: JSONObject, requestId: String, token: String, owner: Long, active: () -> Boolean) =
         vn.tn.assistant.actions.TnDirectiveExecutor(active,
-            speech = { playSpeech(it, token, active) },
+            speech = { playSpeech(it, token, active, owner) },
             map = { openMap(it, active) }, app = { openApp(it, active) },
             youtube = { payload ->
                 val target = vn.tn.assistant.actions.TnYouTubeIntentCascade.build(this, payload)
@@ -2377,11 +2396,12 @@ class MainActivity : Activity() {
                     voiceBackend,
                     advancedPlayback = { preferences.getString("playback_mode", "default") == "advanced" },
                     pauseOutput = { TnWakeService.pauseForOutput() },
-                ).execute(payload, details, active)
+                ).execute(payload, details, active, owner)
             },
             receipt = { id, result, details ->
                 api("/v1/device/actions/results", JSONObject().put("request_id", requestId)
-                    .put("action_id", id).put("result", result).put("details", details), token)
+                    .put("action_id", id).put("result", result).put("details", details), token,
+                    expectedGeneration = owner)
             }).execute(response)
 
     private fun requestCalendarAccess(active: () -> Boolean) = requestActionAccess(
@@ -2478,7 +2498,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun playSpeech(text: String, token: String, active: () -> Boolean): Boolean {
+    private fun playSpeech(text: String, token: String, active: () -> Boolean, ownerGeneration: Long? = null): Boolean {
         if (text.isBlank() || !active()) return false
         // Stop/hold wake capture before any TTS network operation. Otherwise a
         // delayed response leaves the wake recorder able to admit another turn.
@@ -2493,9 +2513,10 @@ class MainActivity : Activity() {
             completed.countDown()
         }
         try {
-            val response = api("/v1/tts", JSONObject().put("text", text), token)
+            val response = api("/v1/tts", JSONObject().put("text", text), token, expectedGeneration = ownerGeneration)
             if (!active()) return false
-            file = apiAudio(response.optString("url"), token)
+            if (ownerGeneration != null && !sessionStore.ownsActions(ownerGeneration)) return false
+            file = apiAudio(response.optString("url"), token, ownerGeneration)
             val mediaPlayer = MediaPlayer()
             player = mediaPlayer
             if (!active() || !focus.request()) return false
@@ -2623,7 +2644,7 @@ class MainActivity : Activity() {
                 if (speechSeen && !streamAttempted) {
                     streamAttempted = true
                     speechStream = runCatching {
-                        voiceBackend.speechStream(token) { partial ->
+                        voiceBackend.speechStream(token, owner) { partial ->
                             main.post { if (active()) commandView?.setText(partial) }
                         }
                     }.getOrNull()
@@ -2640,12 +2661,12 @@ class MainActivity : Activity() {
             main.post { if (active()) status("TN đang nhận dạng giọng nói…") }
             val pcm = audio.toByteArray()
             val recognized = if (speechStream == null) {
-                voiceBackend.pcm(pcm).optString("text")
+                voiceBackend.pcm(pcm, owner).optString("text")
             } else {
                 try {
-                    speechStream?.finish() ?: voiceBackend.pcm(pcm).optString("text")
+                    speechStream?.finish() ?: voiceBackend.pcm(pcm, owner).optString("text")
                 } catch (_: TnSpeechStreamFallback) {
-                    voiceBackend.pcm(pcm).optString("text")
+                    voiceBackend.pcm(pcm, owner).optString("text")
                 }
             }
             val text = WakePhrase.commandFromMicrophoneTap(recognized)

@@ -20,6 +20,7 @@ internal class TnSpeechStreamSession(
     private val clientVersion: String,
     private val refresh: (String) -> String,
     private val onPartial: (String) -> Unit = {},
+    private val ownerActive: () -> Boolean = { true },
 ) : AutoCloseable {
     private val lock = Any()
     private val ready = CountDownLatch(1)
@@ -45,6 +46,10 @@ internal class TnSpeechStreamSession(
     /** Returns false only when the server rejected streaming before accepting any audio. */
     fun sendAudio(pcm: ByteArray): Boolean {
         require(pcm.isNotEmpty() && pcm.size % 2 == 0) { "PCM16 audio must be non-empty and sample-aligned" }
+        if (!ownerActive()) {
+            cancel()
+            throw IOException("Phiên TN đã thay đổi; luồng nhận dạng đã bị hủy.")
+        }
         synchronized(lock) {
             if (fallbackCode != null) return false
             failure?.let { throw it }
@@ -62,6 +67,10 @@ internal class TnSpeechStreamSession(
     }
 
     fun finish(timeoutMillis: Long = FINAL_TIMEOUT_MS): String {
+        if (!ownerActive()) {
+            cancel()
+            throw IOException("Phiên TN đã thay đổi; luồng nhận dạng đã bị hủy.")
+        }
         synchronized(lock) {
             if (fallbackCode != null) throw TnSpeechStreamFallback(fallbackCode!!)
             failure?.let { throw it }
@@ -119,6 +128,10 @@ internal class TnSpeechStreamSession(
     override fun close() = cancel()
 
     private fun connect(authToken: String) {
+        if (!ownerActive()) {
+            synchronized(lock) { failLocked(IOException("Phiên TN đã thay đổi; luồng nhận dạng đã bị hủy.")) }
+            return
+        }
         val request = Request.Builder().url(url)
             .header("Authorization", "Bearer $authToken")
             .header("X-TN-Client-Version", clientVersion)
@@ -157,7 +170,7 @@ internal class TnSpeechStreamSession(
                 }
                 "partial" -> {
                     val textValue = event.optString("text").trim()
-                    if (textValue.isNotEmpty() && textValue.length <= MAX_TRANSCRIPT_CHARS) runCatching { onPartial(textValue) }
+                    if (textValue.isNotEmpty() && textValue.length <= MAX_TRANSCRIPT_CHARS && ownerActive()) runCatching { onPartial(textValue) }
                 }
                 "final" -> synchronized(lock) {
                     if (!closed && !isTerminalLocked()) {
@@ -191,7 +204,7 @@ internal class TnSpeechStreamSession(
             val failedCode = responseCode(response)
             if (failedCode == 401) {
                 val retryToken = synchronized(lock) {
-                    if (closed || isTerminalLocked() || unauthorizedRetried || sentBytes > 0) null
+                    if (!ownerActive() || closed || isTerminalLocked() || unauthorizedRetried || sentBytes > 0) null
                     else { unauthorizedRetried = true; authToken }
                 }
                 if (retryToken != null) {
