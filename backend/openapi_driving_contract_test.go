@@ -283,6 +283,21 @@ func TestOpenAPIDrivingContract(t *testing.T) {
 			t.Fatalf("wake-word route lacks response %s", status)
 		}
 	}
+	decodeResponses := objectAt(t, paths, "/v1/speech/decode", "post", "responses")
+	for _, status := range []string{"413", "415", "422", "502"} {
+		if _, ok := decodeResponses[status]; !ok {
+			t.Fatalf("speech decode route lacks response %s", status)
+		}
+	}
+	weatherResponses := objectAt(t, paths, "/v1/weather/current", "get", "responses")
+	if _, ok := weatherResponses["502"]; !ok {
+		t.Fatal("weather route lacks 502 provider response")
+	}
+	password := objectAt(t, paths, "/v1/admin/users/{id}/reset-password", "post", "requestBody", "content", "application/json", "schema", "properties", "password")
+	if password["minLength"] != float64(10) || password["maxLength"] != float64(72) {
+		t.Fatalf("password reset bounds drifted: %#v", password)
+	}
+
 	deviceRoutes := map[string][]string{"/v1/device/events": {"post"}, "/v1/device/actions/results": {"post"}}
 	for routeName, methods := range deviceRoutes {
 		routeSpec := objectAt(t, paths, routeName)

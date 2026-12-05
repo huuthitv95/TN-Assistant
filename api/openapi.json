@@ -3297,6 +3297,16 @@
                 }
               }
             }
+          },
+          "502": {
+            "description": "Weather provider returned invalid or unusable forecast data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -4689,6 +4699,46 @@
           },
           "503": {
             "description": "Provider unavailable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Audio body is empty or exceeds the decoder limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported audio media type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No speech was recognized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Speech provider unavailable or returned an invalid response",
             "content": {
               "application/json": {
                 "schema": {
@@ -8417,8 +8467,9 @@
                 "properties": {
                   "password": {
                     "type": "string",
-                    "minLength": 8,
-                    "maxLength": 256
+                    "minLength": 10,
+                    "maxLength": 72,
+                    "description": "At least 10 Unicode characters and at most 72 UTF-8 bytes."
                   }
                 },
                 "required": [
@@ -13920,6 +13971,30 @@
           },
           "type": {
             "type": "string"
+          },
+          "road_group": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "start_latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "start_longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "end_latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "end_longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
           },
           "source": {
             "type": "string"

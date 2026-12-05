@@ -4,10 +4,18 @@ import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.KeyPairGeneratorSpec
 import android.util.Base64
 import org.json.JSONObject
 import java.io.IOException
+import java.math.BigInteger
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.cert.Certificate
+import java.util.Calendar
+import javax.security.auth.x500.X500Principal
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -17,7 +25,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** One process-wide owner of refresh rotation, shared by the visible app and microphone service. */
 class TnSessionStore private constructor(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("tn-session-v1", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("tn-session-v1", Context.MODE_PRIVATE)
     @Volatile var accessToken: String? = null
         private set
     @Volatile var refreshToken: String? = null
@@ -42,13 +51,17 @@ class TnSessionStore private constructor(context: Context) {
             ?: throw IOException("Máy chủ không trả access token")
         val refresh = response.optString("refresh_token").takeIf { it.isNotBlank() }
             ?: throw IOException("Máy chủ không trả refresh token")
-        if (Build.VERSION.SDK_INT >= 23) {
+        val encoded = if (Build.VERSION.SDK_INT >= 23) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key())
-            val encoded = Base64.encodeToString(cipher.iv + cipher.doFinal(refresh.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-            if (!prefs.edit().putString("refresh_ciphertext", encoded).commit()) throw IOException("Không lưu được phiên TN")
-            persistedCiphertext = encoded
+            "aesgcm1:" + Base64.encodeToString(cipher.iv + cipher.doFinal(refresh.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        } else {
+            val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
+            cipher.init(Cipher.ENCRYPT_MODE, legacyKeyPair().public)
+            "rsaoaep1:" + Base64.encodeToString(cipher.doFinal(refresh.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         }
+        if (!prefs.edit().putString("refresh_ciphertext", encoded).commit()) throw IOException("Không lưu được phiên TN")
+        persistedCiphertext = encoded
         accessToken = access
         refreshToken = refresh
     }
@@ -127,14 +140,43 @@ class TnSessionStore private constructor(context: Context) {
 
     private fun decryptRefresh(): String? {
         val encoded = prefs.getString("refresh_ciphertext", null) ?: return null
-        if (Build.VERSION.SDK_INT < 23) return null
         return try {
-            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-            if (bytes.size < 29) throw IOException("Phiên TN không hợp lệ")
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-            String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+            when {
+                encoded.startsWith("aesgcm1:") -> {
+                    if (Build.VERSION.SDK_INT < 23) throw IOException("Phiên TN không tương thích với thiết bị")
+                    val bytes = Base64.decode(encoded.removePrefix("aesgcm1:"), Base64.NO_WRAP)
+                    if (bytes.size < 29) throw IOException("Phiên TN không hợp lệ")
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+                    String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+                }
+                encoded.startsWith("rsaoaep1:") -> {
+                    val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
+                    cipher.init(Cipher.DECRYPT_MODE, legacyKeyPair().private)
+                    String(cipher.doFinal(Base64.decode(encoded.removePrefix("rsaoaep1:"), Base64.NO_WRAP)), Charsets.UTF_8)
+                }
+                else -> throw IOException("Phiên TN không hợp lệ")
+            }
         } catch (_: Exception) { clear(); null }
+    }
+
+    private fun legacyKeyPair(): KeyPair {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getEntry(LEGACY_KEY_ALIAS, null) as? KeyStore.PrivateKeyEntry)?.let {
+            return KeyPair(it.certificate.publicKey, it.privateKey)
+        }
+        val start = Calendar.getInstance()
+        val end = Calendar.getInstance().apply { add(Calendar.YEAR, 20) }
+        val generator = KeyPairGenerator.getInstance("RSA", "AndroidKeyStore")
+        val spec = KeyPairGeneratorSpec.Builder(appContext)
+            .setAlias(LEGACY_KEY_ALIAS)
+            .setSubject(X500Principal("CN=TN Assistant refresh encryption"))
+            .setSerialNumber(BigInteger.ONE)
+            .setStartDate(start.time)
+            .setEndDate(end.time)
+            .build()
+        generator.initialize(spec)
+        return generator.generateKeyPair()
     }
 
     @androidx.annotation.RequiresApi(23)
@@ -150,6 +192,7 @@ class TnSessionStore private constructor(context: Context) {
 
     companion object {
         private const val KEY_ALIAS = "tn-assistant-refresh-v1"
+        private const val LEGACY_KEY_ALIAS = "tn-assistant-refresh-rsa-v1"
         @Volatile private var instance: TnSessionStore? = null
         fun get(context: Context): TnSessionStore = instance ?: synchronized(this) {
             instance ?: TnSessionStore(context).also { instance = it }

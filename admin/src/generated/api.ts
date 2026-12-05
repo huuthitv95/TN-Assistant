@@ -542,6 +542,11 @@ export interface ManagedRoad {
   "max_speed"?: number | null;
   "name"?: string;
   "type"?: string;
+  "road_group"?: string;
+  "start_latitude"?: number;
+  "start_longitude"?: number;
+  "end_latitude"?: number;
+  "end_longitude"?: number;
   "source": string;
   "license": string;
   "source_updated_at": string;
