@@ -10,6 +10,7 @@
 - Credentials, release keys, provider configuration, personal data and mutable databases must remain outside Git. Release signing is supplied through `tnSigningProperties` or `TN_ANDROID_SIGNING_PROPERTIES`.
 - Never commit `.runtime`, reports, audits, backups, APKs, build outputs, logs, temporary files or generated dependency directories.
 - Keep source changes accompanied by proportional unit, lint, build and device acceptance. Reports produced during a run are temporary and must be removed before commit.
+- Always work directly on the local `main` branch tracking `origin/main`. Do not create, check out, use or push feature, topic, temporary or other secondary branches/worktrees. Existing legacy branches must be merged into `main` and deleted after verification.
 
 ## AI skill selection and automatic use
 
