@@ -32,7 +32,7 @@
 | AUTH-001 | Guest session creation and device ownership | IMPLEMENTED_UNVERIFIED | `backend/http.go`, `backend/independent_auth.go`, `android/.../MainActivity.kt`, `TnVoiceBackendClient.kt` | Fresh-install production onboarding and duplicate-device matrix still need staging/emulator evidence. |
 | AUTH-002 | Register/login and guest upgrade | IMPLEMENTED_UNVERIFIED | `MainActivity.kt`, `backend/independent_auth.go` | Positive/negative/account replacement/process recreation matrix incomplete. |
 | AUTH-003 | Refresh rotation/logout/replay protection | VERIFIED | `TnSessionStore.kt`, backend auth tests, `TnSessionStoreRuntimeTest` | Generation and refresh-family tests pass; broader API 21/22 persistence remains open. |
-| AUTH-004 | Account replacement and stale callback cancellation | IMPLEMENTED_UNVERIFIED | `MainActivity.kt`, `TnVoiceBackendClient.kt` | Settings/address/payment guards exist; global 401/WebSocket/PCM race matrix remains. |
+| AUTH-004 | Account replacement and stale callback cancellation | IN_PROGRESS | `MainActivity.kt`, `TnVoiceBackendClient.kt`, `TnSpeechStreamSession.kt` | Request retry, WebSocket refresh/reconnect and PCM/audio work now carry owner-generation guards; race instrumentation remains to be added. |
 | CAP-001 | Health/readiness separation | VERIFIED | `backend/http.go`, `independent_runtime.go`, `TnUserSettingsSurface.kt` | Readiness 503 and provider labels covered; production readiness expires and needs live smoke. |
 | CAP-002 | Authenticated capabilities snapshot | IMPLEMENTED_UNVERIFIED | `TnCapabilitySnapshot.kt`, `/v1/capabilities`, Settings diagnostics | Parser/unit/UI wiring exists; full provider/status staging matrix remains. |
 | CAP-003 | Traffic configuration authority | IMPLEMENTED_UNVERIFIED | `backend/http.go`, `TrafficConfig` OpenAPI schema | Independent/managed authority and verified-coverage semantics require hardening. |
@@ -74,7 +74,7 @@
 | ID | Gate | Status | Evidence/blocker |
 |---|---|---|---|
 | MEDIA-001 | PlayerPodcast protected audio completion and receipt | IMPLEMENTED_UNVERIFIED | Unit/link/executor coverage exists; no full generated protected-audio `MediaPlayer` E2E. |
-| MEDIA-002 | Debug/production audio URL policy | IMPLEMENTED_UNVERIFIED | `TnVoiceBackendClient` and `MainActivity.apiAudio` need one shared policy and positive debug TTS test. |
+| MEDIA-002 | Debug/production audio URL policy | IN_PROGRESS | `TnVoiceBackendClient` and `MainActivity.apiAudio` now both allow only same-origin HTTPS, with loopback HTTP limited to debug hosts; positive debug TTS acceptance remains. |
 | WAKE-001 | Wake acoustic recall/false wake gate | BLOCKED | Synthetic results remain below gate; human cabin corpus unavailable/needs license approval. |
 | WAKE-002 | Wake lifecycle/ownership/cache recovery | IMPLEMENTED_UNVERIFIED | Several API 37 lifecycle/cache tests pass; API 29/37 full permission/process matrix remains. |
 | ROAD-001 | Managed road schema/coverage authority | IMPLEMENTED_UNVERIFIED | Partial/unknown data is disclosed; directed geometry/Admin contract still incomplete. |
@@ -102,3 +102,12 @@
 ## Current calculation
 
 Until every baseline feature and UI state has a stable inventory denominator and evidence mapping, **verified percentages are intentionally not reported**. Any future percentage must include `VERIFIED / TOTAL` counts for feature and UI checklists separately.
+
+## Phase B update — 2026-12-05
+
+- Commit: `a2f6685 fix: bind speech and audio work to session generation`.
+- `MainActivity.api` now checks an expected login generation before request, before refresh and before retry.
+- Foreground PCM, WebSocket speech reconnect, managed-news audio and action receipts carry owner-generation checks.
+- Debug TTS audio accepts only same-origin loopback HTTP for local debug; production remains HTTPS-only.
+- Verification: Android `testPreviewUnitTest`, `lintPreview`, `assemblePreview`; backend/admin verification from the prior batch remains recorded in commit `0bcc054`.
+- Remaining: add explicit race instrumentation for blocked 401/WebSocket/permission callbacks, solve secure API 21/22 refresh persistence, and add OpenAPI error/status corrections.
