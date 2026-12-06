@@ -124,7 +124,7 @@ Until every baseline feature and UI state has a stable inventory denominator and
 - Phase C2 source hardening adds managed-news audio/job cleanup on delete/revision and prevents late worker job resurrection; backend targeted cleanup/race tests plus full `go test ./... -count=1`, `go vet ./...` and local build pass.
 - Phase C2 Android evidence: `MainActivityRaceRuntimeTest` 4/4 and `TnManagedPodcastPlayerRuntimeTest` 1/1 passed on Android SDK AVD `TNParity37Fresh`, API 37, `sdk_gphone16k_x86_64`, 1080x1920, density 420. Static checks `:app:testPreviewUnitTest`, `:app:lintPreview`, `:app:assemblePreview`, `:app:compileDebugAndroidTestKotlin` passed with JDK 21. These are loopback/local deterministic tests, not provider production readiness.
 - Environment note: API 21/22 process-restart evidence is not available because the only installed AVD is `TNParity37Fresh`; `AUTH-003` remains `VERIFIED` for current evidence with legacy-minSdk restart acceptance still open.
-- Closeout: Phase C2 is partially complete locally; no commit/push has been created yet. `AGENTS.md` has a pre-existing unstaged workflow/protected-subagent edit and remains intentionally excluded.
+- Closeout: commit `3ece75d` (`test: verify media playback and managed news cleanup`) was created on local `main` and pushed successfully to `origin/main`. `AGENTS.md` has a pre-existing unstaged workflow/protected-subagent edit and remains intentionally excluded.
 
 ## Phase C2 update — 2026-12-07
 
