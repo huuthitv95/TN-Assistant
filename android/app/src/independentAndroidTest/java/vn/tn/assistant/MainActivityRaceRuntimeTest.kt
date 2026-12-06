@@ -141,6 +141,59 @@ class MainActivityRaceRuntimeTest {
     }
 
     @Test
+    fun positiveDebugTtsPlaybackUsesRealAudioAndCleansTemporaryFile() {
+        assertEquals("This loopback playback test must use the debug backend", "http://127.0.0.1:8088", BuildConfig.API_BASE_URL)
+        TnIsolatedActivityPreferences(context).use {
+            val fixture = ValidTtsPlaybackFixture(context)
+            val activity = instrumentation.startActivitySync(
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+            ) as MainActivity
+            val store = TnSessionStore.get(context)
+            try {
+                fixture.start()
+                store.clear()
+                store.accept(
+                    JSONObject()
+                        .put("access_token", "fixture-tts-access")
+                        .put("refresh_token", "fixture-tts-refresh"),
+                )
+                val owner = store.actionGeneration()
+                val cacheBefore = activity.cacheDir.listFiles().orEmpty()
+                    .filter { it.name.startsWith("tn-") }.map { it.name }.toSet()
+                val playSpeech = MainActivity::class.java.getDeclaredMethod(
+                    "playSpeech",
+                    String::class.java,
+                    String::class.java,
+                    kotlin.jvm.functions.Function0::class.java,
+                    java.lang.Long::class.java,
+                ).apply { isAccessible = true }
+
+                val result = playSpeech.invoke(
+                    activity,
+                    "TN playback fixture",
+                    "fixture-tts-access",
+                    { store.ownsActions(owner) },
+                    owner,
+                ) as Boolean
+
+                assertTrue("Valid loopback TTS audio must complete through MediaPlayer", result)
+                assertTrue("The TTS endpoint must be requested", fixture.ttsRequested.await(1, TimeUnit.SECONDS))
+                assertTrue("The audio endpoint must be requested", fixture.audioRequested.await(1, TimeUnit.SECONDS))
+                assertEquals("Bearer fixture-tts-access", fixture.audioAuthorization)
+                val cacheAfter = activity.cacheDir.listFiles().orEmpty()
+                    .filter { it.name.startsWith("tn-") }.map { it.name }.toSet()
+                assertEquals("Completed playback must remove its temporary cache file", cacheBefore, cacheAfter)
+            } finally {
+                fixture.close()
+                store.clear()
+                instrumentation.runOnMainSync { activity.finish() }
+                instrumentation.waitForIdleSync()
+            }
+        }
+    }
+
+    @Test
     fun blockedTtsAudioBodyCannotCreateFileAfterAccountReplacement() {
         assertEquals("This loopback race test must use the debug backend", "http://127.0.0.1:8088", BuildConfig.API_BASE_URL)
         TnIsolatedActivityPreferences(context).use {
@@ -206,6 +259,86 @@ class MainActivityRaceRuntimeTest {
 
     private fun MainActivity.privateField(name: String): java.lang.reflect.Field =
         MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+    private class ValidTtsPlaybackFixture(private val context: Context) : AutoCloseable {
+        private val running = java.util.concurrent.atomic.AtomicBoolean(false)
+        private var server: ServerSocket? = null
+        private var acceptThread: Thread? = null
+        private val audio = context.resources.openRawResource(R.raw.tn_road_overspeed_south).use { it.readBytes() }
+        val ttsRequested = CountDownLatch(1)
+        val audioRequested = CountDownLatch(1)
+        @Volatile var audioAuthorization: String? = null
+
+        fun start() {
+            check(audio.isNotEmpty()) { "Packaged playback fixture must not be empty" }
+            server = ServerSocket(8088, 8, InetAddress.getByName("127.0.0.1"))
+            running.set(true)
+            acceptThread = Thread({
+                while (running.get()) {
+                    val client = try { server?.accept() } catch (_: Exception) { null } ?: break
+                    Thread({ respond(client) }, "tn-valid-tts-request").apply { isDaemon = true; start() }
+                }
+            }, "tn-valid-tts-accept").apply { isDaemon = true; start() }
+        }
+
+        private fun respond(client: Socket) {
+            client.use { connection ->
+                connection.soTimeout = 10000
+                val reader = BufferedReader(InputStreamReader(connection.getInputStream(), StandardCharsets.US_ASCII))
+                val requestLine = reader.readLine() ?: return
+                val parts = requestLine.split(' ')
+                var contentLength = 0
+                var authorization: String? = null
+                while (true) {
+                    val line = reader.readLine() ?: return
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                        contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                    }
+                    if (line.startsWith("Authorization:", ignoreCase = true)) {
+                        authorization = line.substringAfter(':').trim()
+                    }
+                }
+                repeat(contentLength) { if (reader.read() < 0) return }
+                val path = parts.getOrNull(1)?.substringBefore('?').orEmpty()
+                when (path) {
+                    "/v1/tts" -> {
+                        ttsRequested.countDown()
+                        respondBody(
+                            connection,
+                            "application/json",
+                            JSONObject().put("url", "/v1/tts/audio/fixture").toString()
+                                .toByteArray(StandardCharsets.UTF_8),
+                        )
+                    }
+                    "/v1/tts/audio/fixture" -> {
+                        audioAuthorization = authorization
+                        audioRequested.countDown()
+                        respondBody(connection, "audio/mpeg", audio)
+                    }
+                    else -> respondBody(connection, "application/json", "{}".toByteArray(StandardCharsets.UTF_8))
+                }
+            }
+        }
+
+        private fun respondBody(connection: Socket, contentType: String, body: ByteArray) {
+            val header = "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: $contentType\r\n" +
+                "Content-Length: ${body.size}\r\n" +
+                "Connection: close\r\n\r\n"
+            connection.getOutputStream().apply {
+                write(header.toByteArray(StandardCharsets.US_ASCII))
+                write(body)
+                flush()
+            }
+        }
+
+        override fun close() {
+            running.set(false)
+            runCatching { server?.close() }
+            runCatching { acceptThread?.join(1000) }
+        }
+    }
 
     private class BlockedAssistantFixture : AutoCloseable {
         data class Request(val path: String, val authorization: String?)

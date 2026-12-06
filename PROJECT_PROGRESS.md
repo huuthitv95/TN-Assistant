@@ -49,7 +49,7 @@
 | FEAT-005 | Assistant directives and confirmations | Both | IMPLEMENTED_UNVERIFIED | `TnDirectiveExecutor.kt`, action tests | Complete permission/provider/OEM matrix; stale 401/WebSocket/PCM race tests. |
 | FEAT-006 | Weather request and attribution | Both | IMPLEMENTED_UNVERIFIED | weather backend, `TnWeatherRequestPolicy.kt` | Structured current-weather UI and provider/cache error acceptance. |
 | FEAT-007 | Saved addresses/navigation | Premium | IMPLEMENTED_UNVERIFIED | `TnSavedAddress.kt`, Settings UI, address backend | PUT/edit flow, saved-name navigation E2E and expiry/isolation staging tests. |
-| FEAT-008 | Managed news/source directory | Premium | IMPLEMENTED_UNVERIFIED | managed-news backend, Settings, `TnNewsSource.kt` | Admin → TTS job → protected playback completion → receipt E2E. |
+| FEAT-008 | Managed news/source directory | Premium | IMPLEMENTED_UNVERIFIED | managed-news backend, Settings, `TnNewsSource.kt`; protected-player connected evidence now exists | Full Admin → generated TTS job → protected playback completion → receipt E2E, including generated audio route, remains open. |
 | FEAT-009 | Traffic/driving/map overlay | Premium | IMPLEMENTED_UNVERIFIED | `TnRoadService.kt`, `TnRoadMonitor.kt`, managed roads | Verified coverage/provider policy, speedcam/sign/permission and multi-Android acceptance. |
 | FEAT-010 | MediaSession and external media dispatch | Basic/Premium | IMPLEMENTED_UNVERIFIED | media/action adapters and runtime tests | Real installed media app/provider playback remains unverified. |
 | FEAT-011 | Wake word/background audio | Premium | BLOCKED | `TnWakeService.kt`, acoustic tests, `PARITY_PLAN.md:96-114` | Human multi-speaker cabin corpus and acoustic gate required. |
@@ -73,8 +73,8 @@
 
 | ID | Gate | Status | Evidence/blocker |
 |---|---|---|---|
-| MEDIA-001 | PlayerPodcast protected audio completion and receipt | IMPLEMENTED_UNVERIFIED | Unit/link/executor coverage exists; no full generated protected-audio `MediaPlayer` E2E. |
-| MEDIA-002 | Debug/production audio URL policy | IN_PROGRESS | `TnVoiceBackendClient` and `MainActivity.apiAudio` now both allow only same-origin HTTPS, with loopback HTTP limited to debug hosts; positive debug TTS acceptance remains. |
+| MEDIA-001 | PlayerPodcast protected audio completion and receipt | IMPLEMENTED_UNVERIFIED | Production `TnManagedPodcastPlayer` now has connected protected-audio `MediaPlayer` completion/receipt evidence on `TNParity37Fresh`; full admin-generated managed-news job → Android route remains open. |
+| MEDIA-002 | Debug/production audio URL policy | VERIFIED | Same-origin HTTPS/loopback debug URL policy, MIME/size validation, owner cancellation, audio focus and positive `MediaPlayer` completion pass on `TNParity37Fresh`. |
 | WAKE-001 | Wake acoustic recall/false wake gate | BLOCKED | Synthetic results remain below gate; human cabin corpus unavailable/needs license approval. |
 | WAKE-002 | Wake lifecycle/ownership/cache recovery | IMPLEMENTED_UNVERIFIED | Several API 37 lifecycle/cache tests pass; API 29/37 full permission/process matrix remains. |
 | ROAD-001 | Managed road schema/coverage authority | IMPLEMENTED_UNVERIFIED | Partial/unknown data is disclosed; directed geometry/Admin contract still incomplete. |
@@ -94,7 +94,7 @@
 - `PARITY_PLAN.md` is historical narrative evidence and must not replace this tracker.
 - Kiki runtime/pixel evidence is incomplete; static clean-room material cannot prove runtime parity.
 - Zalo requires registered provider credentials, HTTPS callback and Vietnam egress/gateway verification.
-- Managed-news requires a full protected-audio completion/receipt test.
+- Managed-news still requires the full generated admin/job → protected-audio completion/receipt test; the protected-player loopback path is now evidenced separately.
 - Wake acoustic gate remains blocked by recall/corpus quality.
 - Traffic coverage/provider authority remains insufficient for production enablement.
 - Full connected Android tests require explicit local fixture/VPS/provider setup; failures from missing prerequisites remain `BLOCKED_ENV` or `BLOCKED_PROVIDER`.
@@ -119,6 +119,17 @@ Until every baseline feature and UI state has a stable inventory denominator and
 - New evidence: `android/app/src/independentTest/java/vn/tn/assistant/api/TnVoiceBackendClientRaceTest.kt`, `android/app/src/independentTest/java/vn/tn/assistant/api/TnSpeechStreamSessionTest.kt`, `android/app/src/independentTest/java/vn/tn/assistant/actions/TnManagedPodcastPlayerTest.kt`, and `android/app/src/independentAndroidTest/java/vn/tn/assistant/MainActivityRaceRuntimeTest.kt`.
 - `TnManagedPodcastPlayer` now exposes internal playback/focus seams for deterministic cancellation testing while production remains backed by Android `MediaPlayer` and `TnSpeechAudioFocus`. `MainActivity.apiAudio` rechecks owner generation after the complete response body is read, before creating a cache file.
 - Verification: `:app:testPreviewUnitTest`, `:app:lintPreview`, `:app:assemblePreview`, `:app:compileDebugAndroidTestKotlin`, and `MainActivityRaceRuntimeTest` (3 tests) passed on Android SDK AVD `TNParity37Fresh` API 37. Existing `TnWelcomeCancellationRuntimeTest` (1 test) also passed on the same AVD. The targeted unit suite includes blocked-401, WebSocket owner replacement, managed podcast cancellation/late completion, and permission policy tests.
-- `MEDIA-002` remains `IN_PROGRESS`: the negative TTS owner-replacement gate is verified, but positive debug TTS playback acceptance is still open. `MEDIA-001` remains `IMPLEMENTED_UNVERIFIED`: generated protected-audio `MediaPlayer` completion/receipt E2E is outside C1.
+- `MEDIA-002` is now `VERIFIED`: positive loopback TTS playback through `MainActivity.playSpeech`/real `MediaPlayer`, Bearer audio request, owner gate and temporary-file cleanup passed; invalid/stale negative gates remain covered.
+- `MEDIA-001` remains `IMPLEMENTED_UNVERIFIED`: `TnManagedPodcastPlayerRuntimeTest.protectedPodcastPlaysToCompletionAndReportsReceipt` passed with protected Bearer/path, real `MediaPlayer` completion, receipt redaction and cleanup on `TNParity37Fresh`, but the full generated managed-news admin/job → protected route → Premium Android path is still open.
+- Phase C2 source hardening adds managed-news audio/job cleanup on delete/revision and prevents late worker job resurrection; backend targeted cleanup/race tests plus full `go test ./... -count=1`, `go vet ./...` and local build pass.
+- Phase C2 Android evidence: `MainActivityRaceRuntimeTest` 4/4 and `TnManagedPodcastPlayerRuntimeTest` 1/1 passed on Android SDK AVD `TNParity37Fresh`, API 37, `sdk_gphone16k_x86_64`, 1080x1920, density 420. Static checks `:app:testPreviewUnitTest`, `:app:lintPreview`, `:app:assemblePreview`, `:app:compileDebugAndroidTestKotlin` passed with JDK 21. These are loopback/local deterministic tests, not provider production readiness.
 - Environment note: API 21/22 process-restart evidence is not available because the only installed AVD is `TNParity37Fresh`; `AUTH-003` remains `VERIFIED` for current evidence with legacy-minSdk restart acceptance still open.
-- Closeout: commit `c7b8239` (`test: close Phase C1 session race gates`) was created on local `main` and pushed successfully to `origin/main`; `AGENTS.md` had a pre-existing unstaged workflow/protected-subagent edit and was intentionally excluded.
+- Closeout: Phase C2 is partially complete locally; no commit/push has been created yet. `AGENTS.md` has a pre-existing unstaged workflow/protected-subagent edit and remains intentionally excluded.
+
+## Phase C2 update — 2026-12-07
+
+- `MEDIA-002` moved to `VERIFIED` from positive loopback TTS playback evidence. `MEDIA-001` and `FEAT-008` remain `IMPLEMENTED_UNVERIFIED` because the generated managed-news admin/job path has not yet been joined to the connected Android protected-player test.
+- Checklist counts excluding `EXC-001/002`: 6 `VERIFIED`, 1 `IN_PROGRESS`, 4 `BLOCKED`, 29 `IMPLEMENTED_UNVERIFIED` across 40 rows. Feature parity remains `0/13 VERIFIED`; UI parity remains `0/8 VERIFIED`; no parity percentage is published while the tracker’s denominator/evidence mapping rule remains active.
+- Changed files: `backend/managed_news.go`, `backend/managed_data_test.go`, `android/app/src/independentAndroidTest/java/vn/tn/assistant/MainActivityRaceRuntimeTest.kt`, `android/app/src/independentAndroidTest/java/vn/tn/assistant/actions/TnManagedPodcastPlayerRuntimeTest.kt`, and this tracker. No source change was made to `TnManagedPodcastPlayer` because the connected production-player evidence passed without a production-code fix.
+- Verification: backend `go test ./... -count=1`, `go vet ./...`, local `go build`; Android `:app:testPreviewUnitTest`, `:app:lintPreview`, `:app:assemblePreview`, `:app:compileDebugAndroidTestKotlin`; connected `MainActivityRaceRuntimeTest` 4/4 and `TnManagedPodcastPlayerRuntimeTest` 1/1 on `TNParity37Fresh` API 37 (`sdk_gphone16k_x86_64`, 1080x1920, density 420). Generated build/report artifacts are temporary and must not be committed.
+- Next highest-priority IDs: `MEDIA-001`/`FEAT-008` generated managed-news end-to-end, `AUTH-003` API 21/22 restart evidence, then `BASE-002` and `UI-001..UI-008` runtime screenshot/UI-tree matrix. Provider blockers remain `FEAT-002`/`CAP-004`, `WAKE-001`, `ROAD-002` and `REL-002`.

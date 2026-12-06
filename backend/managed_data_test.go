@@ -225,6 +225,160 @@ func TestManagedNewsRightsAsyncAudioDedupAndPremiumPlayback(t *testing.T) {
 	requireStatus(t, 404, status, m)
 }
 
+func TestManagedNewsDeleteRemovesGeneratedAudio(t *testing.T) {
+	s := testServer(t)
+	admin := adminToken(t, s)
+	news := Object{
+		"title":             "Delete cleanup test",
+		"text":              "TN-owned audio must not outlive its article.",
+		"source":            "owner-created contract text",
+		"license":           "owner permission",
+		"source_updated_at": "2026-10-09T00:00:00Z",
+		"rights_confirmed":  true,
+		"published":         true,
+	}
+	status, item := call(t, s, "POST", "/v1/admin/managed/news", admin, news)
+	requireStatus(t, 200, status, item)
+	id := str(item, "id")
+	audioID := ident()
+	item["audio_id"] = audioID
+	item["audio_mime_type"] = "audio/wav"
+	if err := s.put("managed_news", id, "", item); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(filepath.Dir(s.cfg.DBPath), "managed-audio")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, audioID+".wav")
+	if err := os.WriteFile(path, managedFixtureWAV(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	jobID := ident()
+	if err := s.put("managed_news_job", jobID, "", Object{"id": jobID, "news_id": id, "status": "ready"}); err != nil {
+		t.Fatal(err)
+	}
+
+	status, _ = call(t, s, "DELETE", "/v1/admin/managed/news/"+id, admin, nil)
+	requireStatus(t, 200, status, nil)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("generated managed-news audio was not removed: %v", err)
+	}
+	if _, err := s.record("managed_news", id); err == nil {
+		t.Fatal("deleted managed-news record still exists")
+	}
+}
+
+func TestManagedNewsUpdateRemovesPreviousAudioAndJob(t *testing.T) {
+	s := testServer(t)
+	admin := adminToken(t, s)
+	news := Object{
+		"title":             "Update cleanup test",
+		"text":              "TN-owned audio must be replaced with the article.",
+		"source":            "owner-created contract text",
+		"license":           "owner permission",
+		"source_updated_at": "2026-10-09T00:00:00Z",
+		"rights_confirmed":  true,
+		"published":         true,
+	}
+	status, item := call(t, s, "POST", "/v1/admin/managed/news", admin, news)
+	requireStatus(t, 200, status, item)
+	id := str(item, "id")
+	audioID := ident()
+	item["audio_id"] = audioID
+	item["audio_mime_type"] = "audio/wav"
+	if err := s.put("managed_news", id, "", item); err != nil {
+		t.Fatal(err)
+	}
+	jobID := ident()
+	item["job_id"] = jobID
+	if err := s.put("managed_news_job", jobID, "", Object{"id": jobID, "news_id": id, "status": "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(filepath.Dir(s.cfg.DBPath), "managed-audio")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, audioID+".wav")
+	if err := os.WriteFile(path, managedFixtureWAV(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.put("managed_news", id, "", item); err != nil {
+		t.Fatal(err)
+	}
+
+	news["title"] = "Updated cleanup test"
+	status, _ = call(t, s, "PUT", "/v1/admin/managed/news/"+id, admin, news)
+	requireStatus(t, 200, status, nil)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("previous generated audio was not removed: %v", err)
+	}
+	if _, err := s.record("managed_news_job", jobID); err == nil {
+		t.Fatal("previous managed-news job still exists after revision")
+	}
+}
+
+func TestManagedNewsDeleteDoesNotResurrectRunningJob(t *testing.T) {
+	s := testServer(t)
+	admin := adminToken(t, s)
+	release := make(chan struct{})
+	started := make(chan struct{})
+	audioServed := make(chan struct{})
+	wav := managedFixtureWAV()
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/synthesize" {
+			close(started)
+			<-release
+			send(w, 200, Object{"url": "/audio/fixture.wav"})
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write(wav)
+		close(audioServed)
+	}))
+	defer fixture.Close()
+
+	status, _ := call(t, s, "PUT", "/v1/admin/managed/config", admin, Object{
+		"driving_enabled": false,
+		"local_tts_url":   fixture.URL,
+		"tts_voice":       "Mai Anh",
+	})
+	requireStatus(t, 200, status, nil)
+	news := Object{
+		"title":             "Delete running job test",
+		"text":              "TN-owned audio must not resurrect a deleted job.",
+		"source":            "owner-created contract text",
+		"license":           "owner permission",
+		"source_updated_at": "2026-10-09T00:00:00Z",
+		"rights_confirmed":  true,
+		"published":         true,
+	}
+	status, item := call(t, s, "POST", "/v1/admin/managed/news", admin, news)
+	requireStatus(t, 200, status, item)
+	id := str(item, "id")
+	status, job := call(t, s, "POST", "/v1/admin/managed/news/"+id+"/audio", admin, Object{})
+	requireStatus(t, 202, status, job)
+	jobID := str(job, "id")
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker did not enter the controlled TTS request")
+	}
+
+	status, _ = call(t, s, "DELETE", "/v1/admin/managed/news/"+id, admin, nil)
+	requireStatus(t, 200, status, nil)
+	close(release)
+	select {
+	case <-audioServed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker did not finish the controlled audio request")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, err := s.record("managed_news_job", jobID); err == nil {
+		t.Fatal("a deleted article must not resurrect its running job record")
+	}
+}
+
 func TestManagedNewsRealLocalTTS(t *testing.T) {
 	if os.Getenv("TN_MANAGED_REAL_TTS") != "1" {
 		t.Skip("opt-in real loopback TTS validation")

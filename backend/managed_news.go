@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -162,13 +164,59 @@ func (s *Server) managedNewsAdmin(w http.ResponseWriter, r *http.Request, p *Pri
 		return nil
 	}
 	if len(parts) == 1 && r.Method == "DELETE" {
-		_, e := s.db.Exec("DELETE FROM records WHERE kind='managed_news' AND id=?", parts[0])
+		mutex := managedNewsMutex(s, parts[0])
+		mutex.Lock()
+		defer mutex.Unlock()
+		news, _ := s.record("managed_news", parts[0])
+		tx, e := s.db.Begin()
+
 		if e != nil {
+			return e
+		}
+		defer tx.Rollback()
+
+		rows, e := tx.Query("SELECT id,data FROM records WHERE kind='managed_news_job'")
+		if e != nil {
+			return e
+		}
+		jobIDs := []string{}
+		for rows.Next() {
+			var id, raw string
+			if e = rows.Scan(&id, &raw); e != nil {
+				rows.Close()
+				return e
+			}
+			var job Object
+			if json.Unmarshal([]byte(raw), &job) == nil && str(job, "news_id") == parts[0] {
+				jobIDs = append(jobIDs, id)
+			}
+		}
+		if e = rows.Err(); e != nil {
+			rows.Close()
+			return e
+		}
+		if e = rows.Close(); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("DELETE FROM records WHERE kind='managed_news' AND id=?", parts[0]); e != nil {
+			return e
+		}
+		for _, jobID := range jobIDs {
+			managedActiveJobs.Delete(jobID)
+			if _, e = tx.Exec("DELETE FROM records WHERE kind='managed_news_job' AND id=?", jobID); e != nil {
+				return e
+			}
+		}
+		if e = tx.Commit(); e != nil {
+			return e
+		}
+		if e = removeManagedAudio(s.cfg.DBPath, news); e != nil {
 			return e
 		}
 		send(w, 200, Object{"ok": true})
 		return nil
 	}
+
 	if (r.Method == "POST" && len(parts) == 0) || (r.Method == "PUT" && len(parts) == 1) {
 		m, e := body(r)
 		if e != nil {
@@ -179,9 +227,13 @@ func (s *Server) managedNewsAdmin(w http.ResponseWriter, r *http.Request, p *Pri
 		}
 		id := ident()
 		revision := 1
+		var old Object
 		if len(parts) == 1 {
 			id = parts[0]
-			old, e := s.record("managed_news", id)
+			mutex := managedNewsMutex(s, id)
+			mutex.Lock()
+			defer mutex.Unlock()
+			old, e = s.record("managed_news", id)
 			if e != nil {
 				return e
 			}
@@ -190,6 +242,17 @@ func (s *Server) managedNewsAdmin(w http.ResponseWriter, r *http.Request, p *Pri
 		clean := Object{"title": str(m, "title"), "text": str(m, "text"), "source": str(m, "source"), "license": str(m, "license"), "source_updated_at": str(m, "source_updated_at"), "rights_confirmed": true, "published": m["published"], "revision": revision, "updated_at": now()}
 		if e := s.put("managed_news", id, "", clean); e != nil {
 			return e
+		}
+		if len(parts) == 1 {
+			if oldJobID := str(old, "job_id"); oldJobID != "" {
+				managedActiveJobs.Delete(oldJobID)
+				if _, e = s.db.Exec("DELETE FROM records WHERE kind='managed_news_job' AND id=?", oldJobID); e != nil {
+					return e
+				}
+			}
+			if e = removeManagedAudio(s.cfg.DBPath, old); e != nil {
+				return e
+			}
 		}
 		send(w, 200, clean)
 		return nil
@@ -495,6 +558,85 @@ func managedAudioType(mime string) (string, string) {
 	}
 }
 
+func managedAudioPath(dbPath string, news Object) string {
+	audioID := str(news, "audio_id")
+	if !managedNewsID.MatchString(audioID) {
+		return ""
+	}
+	_, extension := managedAudioType(str(news, "audio_mime_type"))
+	if extension == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(dbPath), "managed-audio", audioID+extension)
+}
+
+func removeManagedAudio(dbPath string, news Object) error {
+	path := managedAudioPath(dbPath, news)
+	if path == "" {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+var errManagedNewsJobInactive = errors.New("managed news job is no longer active")
+
+func managedNewsMutex(s *Server, newsID string) *sync.Mutex {
+	key := fmt.Sprintf("%p:%s", s, newsID)
+	mutex, _ := managedNewsLocks.LoadOrStore(key, &sync.Mutex{})
+	return mutex.(*sync.Mutex)
+}
+
+// putManagedNewsJob refuses late worker updates after an article is deleted,
+// replaced or assigned to a different job. The per-news lock serializes this
+// check with admin deletion/revision changes.
+func (s *Server) putManagedNewsJob(newsID, jobID string, job Object) error {
+	mutex := managedNewsMutex(s, newsID)
+	mutex.Lock()
+	defer mutex.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var raw string
+	if err = tx.QueryRow("SELECT data FROM records WHERE kind='managed_news' AND id=?", newsID).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errManagedNewsJobInactive
+		}
+		return err
+	}
+	var news Object
+	if err = json.Unmarshal([]byte(raw), &news); err != nil {
+		return err
+	}
+	if str(news, "job_id") != jobID {
+		return errManagedNewsJobInactive
+	}
+	var existing int
+	if err = tx.QueryRow("SELECT 1 FROM records WHERE kind='managed_news_job' AND id=?", jobID).Scan(&existing); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errManagedNewsJobInactive
+		}
+		return err
+	}
+	updated, err := tx.Exec("UPDATE records SET data=? WHERE kind='managed_news_job' AND id=?", jsonText(job), jobID)
+	if err != nil {
+		return err
+	}
+	changed, err := updated.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return errManagedNewsJobInactive
+	}
+	return tx.Commit()
+}
+
 func managedMergeAudio(parts [][]byte, mime string) ([]byte, error) {
 	if mime == "audio/wav" {
 		return managedMergeWAV(parts)
@@ -523,14 +665,14 @@ func (s *Server) runManagedNewsJob(id string, news, cfg Object, chunks []string)
 	}
 	job["status"] = "running"
 	job["updated_at"] = now()
-	if s.put("managed_news_job", id, "", job) != nil {
+	if e = s.putManagedNewsJob(str(news, "id"), id, job); e != nil {
 		return
 	}
 	failure := func(code string) {
 		job["status"] = "failed"
 		job["error_code"] = code
 		job["updated_at"] = now()
-		s.put("managed_news_job", id, "", job)
+		_ = s.putManagedNewsJob(str(news, "id"), id, job)
 	}
 	// A bounded total deadline prevents an orphaned news job consuming resources
 	// forever. Provider errors are represented by stable codes, not secret logs.
@@ -580,7 +722,7 @@ func (s *Server) runManagedNewsJob(id string, news, cfg Object, chunks []string)
 		audio = append(audio, data)
 		job["completed_chunks"] = index + 1
 		job["updated_at"] = now()
-		if s.put("managed_news_job", id, "", job) != nil {
+		if e = s.putManagedNewsJob(str(news, "id"), id, job); e != nil {
 			return
 		}
 	}
@@ -608,8 +750,11 @@ func (s *Server) runManagedNewsJob(id string, news, cfg Object, chunks []string)
 	}
 	// Revision and job ownership prevent a late worker from publishing obsolete
 	// content after an edit, replacement job or deletion.
+	mutex := managedNewsMutex(s, str(news, "id"))
+	mutex.Lock()
 	tx, e := s.db.Begin()
 	if e != nil {
+		mutex.Unlock()
 		failure("AUDIO_STORAGE_FAILED")
 		return
 	}
@@ -619,6 +764,7 @@ func (s *Server) runManagedNewsJob(id string, news, cfg Object, chunks []string)
 	if e != nil || json.Unmarshal([]byte(text), &latest) != nil || integer(latest, "revision", 0) != integer(news, "revision", 0) || str(latest, "job_id") != id {
 		tx.Rollback()
 		os.Remove(path)
+		mutex.Unlock()
 		failure("NEWS_CHANGED")
 		return
 	}
@@ -628,15 +774,18 @@ func (s *Server) runManagedNewsJob(id string, news, cfg Object, chunks []string)
 	_, e = tx.Exec("UPDATE records SET data=? WHERE kind='managed_news' AND id=?", jsonText(latest), str(news, "id"))
 	if e != nil {
 		tx.Rollback()
+		mutex.Unlock()
 		failure("AUDIO_STORAGE_FAILED")
 		return
 	}
-	if tx.Commit() != nil {
+	if e = tx.Commit(); e != nil {
+		mutex.Unlock()
 		failure("AUDIO_STORAGE_FAILED")
 		return
 	}
+	mutex.Unlock()
 	job["status"] = "ready"
 	job["audio_bytes"] = len(combined)
 	job["updated_at"] = now()
-	s.put("managed_news_job", id, "", job)
+	_ = s.putManagedNewsJob(str(news, "id"), id, job)
 }
