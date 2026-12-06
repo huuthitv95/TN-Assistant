@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import vn.tn.assistant.BuildConfig
@@ -15,14 +16,42 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.UUID
 
-internal class TnVoiceBackendClient(context: Context) {
-    private val session = TnSessionStore.get(context)
-    private val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(40, TimeUnit.SECONDS).callTimeout(45, TimeUnit.SECONDS)
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+internal interface TnSessionAccess {
+    fun restore(refresh: (String) -> JSONObject): String
+    fun refreshAfterUnauthorized(failedAccess: String, refresh: (String) -> JSONObject): String
+    fun ownsActions(generation: Long): Boolean
+}
+
+private class TnSessionStoreAccess(private val store: TnSessionStore) : TnSessionAccess {
+    override fun restore(refresh: (String) -> JSONObject): String = store.restore(refresh)
+
+    override fun refreshAfterUnauthorized(
+        failedAccess: String,
+        refresh: (String) -> JSONObject,
+    ): String = store.refreshAfterUnauthorized(failedAccess, refresh)
+
+    override fun ownsActions(generation: Long): Boolean = store.ownsActions(generation)
+}
+
+internal class TnVoiceBackendClient internal constructor(
+    private val session: TnSessionAccess,
+    private val client: OkHttpClient,
+    private val base: HttpUrl,
+) {
+    constructor(context: Context) : this(
+        TnSessionStoreAccess(TnSessionStore.get(context)),
+        defaultClient(),
+        BuildConfig.API_BASE_URL.toHttpUrl(),
+    )
+
     private val streamClient = client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS)
         .callTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
-    private val base = BuildConfig.API_BASE_URL.toHttpUrl()
+
+    private companion object {
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(40, TimeUnit.SECONDS).callTimeout(45, TimeUnit.SECONDS)
+            .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    }
 
     fun json(path: String, data: JSONObject? = null, method: String = if (data == null) "GET" else "POST",
         entitlementRequest: Boolean = false, expectedGeneration: Long? = null): JSONObject {

@@ -12,13 +12,90 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal interface TnManagedPodcastPlayback {
+    val duration: Long
+    fun setDataSource(path: String)
+    fun setOnCompletionListener(listener: () -> Unit)
+    fun setOnErrorListener(listener: () -> Unit)
+    fun prepare()
+    fun start()
+    fun release()
+}
+
+internal interface TnManagedPodcastFocus : AutoCloseable {
+    fun request(): Boolean
+}
+
+private class AndroidManagedPodcastPlayback : TnManagedPodcastPlayback {
+    private val player = MediaPlayer()
+
+    override val duration: Long get() = player.duration.toLong()
+
+    override fun setDataSource(path: String) {
+        player.setAudioAttributes(TnSpeechAudioFocus.audioAttributes())
+        player.setDataSource(path)
+    }
+
+    override fun setOnCompletionListener(listener: () -> Unit) {
+        player.setOnCompletionListener { listener() }
+    }
+
+    override fun setOnErrorListener(listener: () -> Unit) {
+        player.setOnErrorListener { _, _, _ -> listener(); true }
+    }
+
+    override fun prepare() {
+        player.prepare()
+    }
+
+    override fun start() {
+        player.start()
+    }
+
+    override fun release() {
+        player.release()
+    }
+}
+
+private class AndroidManagedPodcastFocus(
+    context: Context,
+    advancedPlayback: Boolean,
+    onPermanentLoss: () -> Unit,
+) : TnManagedPodcastFocus {
+    private val focus = TnSpeechAudioFocus(context, advancedPlayback, onPermanentLoss)
+
+    override fun request(): Boolean = focus.request()
+
+    override fun close() {
+        focus.close()
+    }
+}
+
 /** Phát audio managed-news sau khi backend đã kiểm tra Premium và quyền nội dung. */
-internal class TnManagedPodcastPlayer(
-    private val context: Context,
-    private val backend: TnVoiceBackendClient,
+internal class TnManagedPodcastPlayer internal constructor(
+    private val cacheDirectory: File,
+    private val audioFetcher: (String, Long?) -> Pair<ByteArray, String>,
     private val advancedPlayback: () -> Boolean,
-    private val pauseOutput: () -> AutoCloseable = { AutoCloseable { } },
+    private val pauseOutput: () -> AutoCloseable,
+    private val playbackFactory: () -> TnManagedPodcastPlayback,
+    private val focusFactory: (() -> Unit) -> TnManagedPodcastFocus,
 ) {
+    constructor(
+        context: Context,
+        backend: TnVoiceBackendClient,
+        advancedPlayback: () -> Boolean,
+        pauseOutput: () -> AutoCloseable = { AutoCloseable { } },
+    ) : this(
+        cacheDirectory = context.cacheDir,
+        audioFetcher = { path, expectedGeneration -> backend.managedNewsAudio(path, expectedGeneration) },
+        advancedPlayback = advancedPlayback,
+        pauseOutput = pauseOutput,
+        playbackFactory = { AndroidManagedPodcastPlayback() },
+        focusFactory = { onPermanentLoss ->
+            AndroidManagedPodcastFocus(context, advancedPlayback(), onPermanentLoss)
+        },
+    )
+
     fun execute(payload: JSONObject, details: JSONObject, active: () -> Boolean, expectedGeneration: Long? = null): String {
         if (!active()) return "cancelled"
         val link = payload.optString("link").trim()
@@ -26,42 +103,41 @@ internal class TnManagedPodcastPlayer(
 
         val pause = pauseOutput()
         var file: File? = null
-        var player: MediaPlayer? = null
-        var focus: TnSpeechAudioFocus? = null
+        var player: TnManagedPodcastPlayback? = null
+        var focus: TnManagedPodcastFocus? = null
         val completed = CountDownLatch(1)
         val cancelled = AtomicBoolean(false)
         val playbackCompleted = AtomicBoolean(false)
         try {
-            val audio = backend.managedNewsAudio(link, expectedGeneration)
+            val audio = audioFetcher(link, expectedGeneration)
             if (!active()) return "cancelled"
-            file = File.createTempFile("tn-news-", ".${audio.second}", context.cacheDir)
+            file = File.createTempFile("tn-news-", ".${audio.second}", cacheDirectory)
             file.writeBytes(audio.first)
             details.put("audio_downloaded", true)
 
-            val mediaPlayer = MediaPlayer()
+            val mediaPlayer = playbackFactory()
             player = mediaPlayer
-            val audioFocus = TnSpeechAudioFocus(context, advancedPlayback()) {
+            val audioFocus = focusFactory {
                 cancelled.set(true)
                 completed.countDown()
             }
             focus = audioFocus
-            if (!active() || !audioFocus.request()) return failure(details, "audio_focus_unavailable")
-            mediaPlayer.setAudioAttributes(TnSpeechAudioFocus.audioAttributes())
+            if (!active()) return "cancelled"
+            if (!audioFocus.request()) return failure(details, "audio_focus_unavailable")
             mediaPlayer.setDataSource(file.absolutePath)
             mediaPlayer.setOnCompletionListener {
                 playbackCompleted.set(true)
                 completed.countDown()
             }
-            mediaPlayer.setOnErrorListener { _, _, _ ->
+            mediaPlayer.setOnErrorListener {
                 completed.countDown()
-                true
             }
             mediaPlayer.prepare()
             if (!active() || cancelled.get()) return "cancelled"
             mediaPlayer.start()
             details.put("intent_started", true)
 
-            val duration = mediaPlayer.duration.toLong().coerceAtLeast(0L)
+            val duration = mediaPlayer.duration.coerceAtLeast(0L)
             val deadline = SystemClock.elapsedRealtime() +
                 (duration + PLAYBACK_GRACE_MS).coerceIn(MIN_PLAYBACK_TIMEOUT_MS, MAX_PLAYBACK_TIMEOUT_MS)
             while (active() && !cancelled.get() && SystemClock.elapsedRealtime() < deadline &&

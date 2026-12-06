@@ -336,6 +336,9 @@ class MainActivity : Activity() {
             }
             if (body.contentLength() > MAX_AUDIO_BYTES) throw IOException("Audio response exceeds the size limit")
             val bytes = readBounded(body.byteStream(), MAX_AUDIO_BYTES)
+            if (ownerGeneration != null && !sessionStore.ownsActions(ownerGeneration)) {
+                throw IOException("Phiên TN đã thay đổi; âm thanh đã bị hủy.")
+            }
             if (bytes.size !in 44..MAX_AUDIO_BYTES) throw IOException("Audio response has an invalid size")
             return File(cacheDir, "tn-${UUID.randomUUID()}.$extension").also { it.writeBytes(bytes) }
         }
