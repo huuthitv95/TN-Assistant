@@ -75,8 +75,8 @@
 |---|---|---|---|
 | MEDIA-001 | PlayerPodcast protected audio completion and receipt | VERIFIED | Opt-in generated admin/job → protected audio → Android `MediaPlayer` completion → owner-bound receipt passed on `TNParity37Fresh` against a disposable local backend and deterministic loopback TTS stub; provider-backed readiness remains separate. |
 | MEDIA-002 | Debug/production audio URL policy | VERIFIED | Same-origin HTTPS/loopback debug URL policy, MIME/size validation, owner cancellation, audio focus and positive `MediaPlayer` completion pass on `TNParity37Fresh`. |
-| WAKE-001 | Wake acoustic recall/false wake gate | BLOCKED | Synthetic results remain below gate; human cabin corpus unavailable/needs license approval. |
-| WAKE-002 | Wake lifecycle/ownership/cache recovery | IMPLEMENTED_UNVERIFIED | Several API 37 lifecycle/cache tests pass; API 29/37 full permission/process matrix remains. |
+| WAKE-001 | Wake acoustic recall/false wake gate | BLOCKED | Current v2 gate was not run: canonical 108-sample corpus is absent from `.runtime` and generator dependencies are unavailable. Historical snapshots remain below gate; human cabin corpus/license is also missing. |
+| WAKE-002 | Wake lifecycle/ownership/cache recovery | IMPLEMENTED_UNVERIFIED | Offline VAD, corpus-integrity and damaged-cache recovery tests pass on `TNParity37Fresh`; full current lifecycle class/API matrix remains unverified. |
 | ROAD-001 | Managed road schema/coverage authority | IMPLEMENTED_UNVERIFIED | Partial/unknown data is disclosed; directed geometry/Admin contract still incomplete. |
 | ROAD-002 | Traffic provider and production enablement | BLOCKED | `driving_enabled=false`; authoritative coverage/provider acceptance unavailable. |
 | REL-001 | Catalog/signature/update | IMPLEMENTED_UNVERIFIED | Static verifier and historical acceptance exist; current main release catalog/rollback observation incomplete. |
@@ -95,7 +95,7 @@
 - Kiki runtime/pixel evidence is incomplete; static clean-room material cannot prove runtime parity.
 - Zalo requires registered provider credentials, HTTPS callback and Vietnam egress/gateway verification.
 - Managed-news local generated admin/job → protected-audio completion/receipt acceptance is now evidenced; provider-backed readiness and full React Admin visual/interaction acceptance remain open.
-- Wake acoustic gate remains blocked by recall/corpus quality.
+- Wake acoustic gate remains blocked: current v2 corpus/toolchain is unavailable in this checkout, historical recall is below gate, and human multi-speaker cabin corpus/license evidence is missing.
 - Traffic coverage/provider authority remains insufficient for production enablement.
 - Full connected Android tests require explicit local fixture/VPS/provider setup; failures from missing prerequisites remain `BLOCKED_ENV` or `BLOCKED_PROVIDER`.
 
@@ -134,6 +134,14 @@ Until every baseline feature and UI state has a stable inventory denominator and
 - Verification: generated E2E passed on `TNParity37Fresh` API 37 (`sdk_gphone16k_x86_64`, 1080x1920, density 420) through `adb reverse tcp:8088 tcp:8094`, with local Go backend and deterministic loopback TTS WAV stub. It verified admin login, `news_enabled`, guest creation, Premium local grant, rights-confirmed article creation, job `ready`, assistant `PlayerPodcast`, real Android `MediaPlayer` completion, redacted receipt and backend `accepted=true,replayed=false`. Backend readiness remained 503 because no ASR worker was started; ASR is not used by this typed-command path. This is not provider-backed readiness or React Admin visual acceptance.
 - Static compile: `:app:compileDebugAndroidTestKotlin` passed after the harness fix. Temporary backend/TTS processes, SQLite/WAL files, logs, binary and stub were stopped and removed; generated Android build artifacts are temporary and must not be committed.
 - Next highest-priority IDs: `FEAT-008` provider-backed/dashboard acceptance, `AUTH-003` API 21/22 restart evidence, then `BASE-002` and `UI-001..UI-008` runtime screenshot/UI-tree matrix. Provider blockers remain `FEAT-002`/`CAP-004`, `WAKE-001`, `ROAD-002` and `REL-002`.
+
+## Phase WAKE-C2 update — 2026-12-07
+
+- Preflight on reusable Android SDK AVD `TNParity37Fresh`, serial `emulator-5554`: API 37, `sdk_gphone16k_x86_64`, 1080x1920, density 420, `RECORD_AUDIO` granted/app-op foreground, `TnWakeService` idle. No AVD API 21/22 or LDPlayer was introduced.
+- Current v2 preflight is `BLOCKED_ENV/BLOCKED_RESEARCH_DATA`: `.runtime/wake192-acoustic/corpus-v2` and its canonical manifest are absent; Python environment lacks `piper`, `numpy` and `onnxruntime` required by the generator workflow. No corpus was downloaded, provisioned or added to Git.
+- Offline supporting evidence passed on the reusable AVD: `TnSileroVadRuntimeTest#opensSileroModelAndRunsOnnxInference`, `truncatedSyntheticManifestIsRejected`, `symlinkedCorpusDirectoryIsRejected`, `readingACorpusSampleReleasesItsFileDescriptor`, and `damagedCacheWithMatchingMarkerRecoversFromApk`. These prove VAD/model/integrity/cache behavior only, not acoustic recall.
+- Current v2 acoustic gate `TnWakeAcousticRuntimeTest#actualPackagedModelsRecognizeWakeAndRejectTheNegativeCorpus` was intentionally not run because the required 108-row corpus was unavailable. No `WAKE-001`/`FEAT-011` status upgrade is justified; `WAKE-002` remains `IMPLEMENTED_UNVERIFIED` because the full six-test lifecycle class and API matrix are not tracked as passing.
+- Generated Android build/test trees are temporary and must be cleaned before closeout; no source wake implementation was changed. Next decision is to provision the pinned v2 corpus/toolchain in an approved environment, or record the blocker and move to `AUTH-003`/`BASE-002`/UI runtime work.
 
 ## Phase C3 update — 2026-12-07
 
