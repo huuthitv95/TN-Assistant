@@ -95,7 +95,7 @@
 - Kiki runtime/pixel evidence is incomplete; static clean-room material cannot prove runtime parity.
 - Zalo requires registered provider credentials, HTTPS callback and Vietnam egress/gateway verification.
 - Managed-news local generated admin/job → protected-audio completion/receipt acceptance is now evidenced; provider-backed readiness and full React Admin visual/interaction acceptance remain open.
-- Wake acoustic gate remains blocked: current v2 corpus/toolchain is unavailable in this checkout, historical recall is below gate, and human multi-speaker cabin corpus/license evidence is missing.
+- Wake acoustic gate: the pinned synthetic v2 corpus/toolchain now exists locally and the current gate passes (18/18 positives, 90/90 negatives); remaining wake evidence is the human multi-speaker cabin corpus/license, so `WAKE-001` stays `IMPLEMENTED_UNVERIFIED`.
 - Traffic coverage/provider authority remains insufficient for production enablement.
 - Full connected Android tests require explicit local fixture/VPS/provider setup; failures from missing prerequisites remain `BLOCKED_ENV` or `BLOCKED_PROVIDER`.
 
