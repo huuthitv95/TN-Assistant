@@ -60,7 +60,7 @@
 
 | ID | Surface/state | Status | Evidence/current owner | Next acceptance |
 |---|---|---|---|---|
-| UI-001 | Onboarding cards/artwork/CTA/dots | IMPLEMENTED_UNVERIFIED | `TnOnboardingSurface.kt`, `TnWelcome*RuntimeTest` | Screenshot/UI-tree comparison against Kiki at equivalent viewports. |
+| UI-001 | Onboarding cards/artwork/CTA/dots | IMPLEMENTED_UNVERIFIED | `TnOnboardingSurface.kt`, `TnWelcome*RuntimeTest`; 2026-12-09 portrait 1080x1920 API 37 evidence: `.runtime/ui-parity/kiki-onboarding-card1.png` vs `tn-onboarding-single.png` + UI-tree bounds (title `[205,1093][875,1207]`, CTA `[257,1462][824,1575]`, dots `[409,1734][671,1761]` vs Kiki CTA `[257,1413][824,1526]`) | Card-1 structure matches the original (logo, cyan title, subtitle, divider, CTA, 6 dots with active cyan dot); TN-specific logo/copy is intentional. Dark mode and other viewports/orientations still required for `VERIFIED`. |
 | UI-002 | Home assistant/listening/suggestions | IMPLEMENTED_UNVERIFIED | `TnAssistantHomeSurface.kt`, home tests | Motion/geometry strict gate and responsive matrix. |
 | UI-003 | Guide | IMPLEMENTED_UNVERIFIED | `TnAssistantGuideSurface.kt`, guide tests | Full viewport/accessibility matrix. |
 | UI-004 | Settings root/sidebar/drawer | IMPLEMENTED_UNVERIFIED | `TnUserSettingsSurface.kt`, drawer tests | Resolve 7-vs-8 group oracle; responsive drawer geometry. |
