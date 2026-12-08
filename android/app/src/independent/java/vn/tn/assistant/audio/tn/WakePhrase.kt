@@ -6,10 +6,11 @@ import java.util.Locale
 /** Prefix recognition only; a phrase mentioned later in a sentence is not a wake. */
 internal object WakePhrase {
     private val prefixes = setOf("xin chao ti en", "xin chao te no", "xin chao tn", "xin chao t n")
-    // The small acoustic model can emit "ti eng" for the public "ti en" form.
-    // It is accepted only after the local decoder has already confirmed a wake;
-    // typed/manual activation continues to require a public prefix.
-    private val acousticPrefixes = prefixes + "xin chao ti eng"
+    // The small acoustic model can emit "ti eng" for the public "ti en" form,
+    // and may drop the leading "xin" syllable at slower speech rates. Both
+    // variants are accepted only after the local decoder has already confirmed
+    // a wake; typed/manual activation continues to require a public prefix.
+    private val acousticPrefixes = prefixes + "xin chao ti eng" + "chao ti eng" + "chao te no"
     // Use words present in the small Vietnamese acoustic model; nơ/nở normalize to nờ.
     val recognitionGrammar = listOf(
         "xin chào ti en", "xin chào ti eng", "xin chào tê nơ", "xin chào tê nở", "[unk]",

@@ -206,6 +206,8 @@ class TnWakeAcousticRuntimeTest {
                 val partialMatchFrames = mutableListOf<Int>()
                 val completeMatchFrames = mutableListOf<Int>()
                 val admissionFrames = mutableListOf<Int>()
+                val completeTexts = LinkedHashSet<String>()
+                val partialTexts = LinkedHashSet<String>()
                 var offset = 0
                 while (offset < bytes.size + 64000) {
                     val count = minOf(512, (bytes.size + 64000 - offset) / 2)
@@ -220,6 +222,10 @@ class TnWakeAcousticRuntimeTest {
                     completeReturned = completeReturned || (diagnostic?.completeReturned == true)
                     val partialMatchFrame = diagnostic?.partialText?.let(WakePhrase::matchesAcoustic) == true
                     val completeMatchFrame = diagnostic?.completeText?.let(WakePhrase::matchesAcoustic) == true
+                    if (diagnostic != null) {
+                        if (diagnostic.completeText.isNotBlank()) completeTexts += diagnostic.completeText
+                        if (diagnostic.partialText.isNotBlank()) partialTexts += diagnostic.partialText
+                    }
                     val partialOnlyFrame = partialMatchFrame && diagnostic?.completeReturned != true
                     if (partialMatchFrame) partialMatchFrames += offset
                     if (completeMatchFrame) completeMatchFrames += offset
@@ -237,6 +243,8 @@ class TnWakeAcousticRuntimeTest {
                     .put("complete_match_frames", JSONArray(completeMatchFrames))
                     .put("admission_frames", JSONArray(admissionFrames))
                     .put("partial_only_admission", partialOnlyAdmission)
+                    .put("complete_texts", JSONArray(completeTexts))
+                    .put("partial_texts", JSONArray(partialTexts))
                     .put("vad_endpoint", endpoint))
                 assertFalse("Partial-only wake evidence must not be admitted for ${item.getString("file")}", partialOnlyAdmission)
             }
