@@ -1,22 +1,23 @@
-# Lời cảnh báo tốc độ TN
+# TN Speed Warning Audio Prompts
 
-Hai file `tn_road_overspeed_south.mp3` và `tn_road_overspeed_north.mp3` được tạo từ câu TN tự viết: “Chú ý tốc độ. Bạn đã đạt ngưỡng cảnh báo.” Câu này phù hợp cả ba ngưỡng -5/0/+5 km/h; không khẳng định người dùng đã vượt giới hạn pháp lý khi chọn ngưỡng thấp hơn.
+The files `tn_road_overspeed_south.mp3` and `tn_road_overspeed_north.mp3` are currently generated from TN-authored text: “Pay attention to your speed. You have reached the warning threshold.” This wording is suitable for the -5/0/+5 km/h thresholds; it does not claim that the driver has exceeded the legal limit when a lower warning threshold is selected.
 
-- Miền Nam mặc định: preset nữ **Thùy Dung**.
-- Miền Bắc theo lựa chọn `agent_voice=north`: preset nữ **Ngọc Huyền**.
-- Không sao chép audio của ứng dụng gốc và không clone giọng người dùng.
-- Phát từ tài nguyên APK, không gửi GPS/text tới TTS và không dùng quota khi cảnh báo.
-- Đây là lời cảnh báo TN; chưa có bằng chứng tương đương nguyên văn/âm sắc với app gốc.
+- Southern Vietnam default: female **Thuy Dung** preset.
+- Northern Vietnam when `agent_voice=north` is selected: female **Ngoc Huyen** preset.
+- These are the current TN-generated assets, not a restriction on original-app materials. The owner-authorized original app may be used as a source for audio, voice prompts, artwork, and other resources when that is appropriate to restore original behavior or achieve parity.
+- Do not clone a user's personal voice without the required authorization. Preserve any applicable third-party rights and licenses.
+- Play from APK resources. Do not send GPS coordinates or prompt text to TTS at warning time, and do not consume provider quota for a warning.
+- These prompts are TN-authored. Exact wording or acoustic parity with the original app has not yet been established.
 
-Nguồn model và preset: [VieNeu-TTS-v3-Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo), Apache-2.0; SDK [VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS). Model không được đóng gói vào APK. Phiên bản model, SDK, preset, thời lượng và SHA-256 của từng audio nằm trong `road-prompts.json`.
+Model and preset source: [VieNeu-TTS-v3-Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo), Apache-2.0; SDK: [VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS). The model is not packaged in the APK. Model version, SDK version, preset, duration, and SHA-256 for each audio file are recorded in `road-prompts.json`.
 
-Tái tạo với Python 3.12, `vieneu==3.8.3`, `huggingface-hub==1.33.0`, `onnxruntime==1.30.0` và FFmpeg trong PATH:
+Rebuild with Python 3.12, `vieneu==3.8.3`, `huggingface-hub==1.33.0`, `onnxruntime==1.30.0`, and FFmpeg on PATH:
 
 ```text
 python deploy/prepare_speech.py --kind tts --root <model-directory-outside-repo>
 python scripts/generate_road_prompts.py --model-root <model-directory-outside-repo>
 ```
 
-Bước chuẩn bị tải model công khai. Bước tạo prompt chạy offline, kiểm tra model pin, preset và dạng sóng; chuẩn hoá peak 0,85 rồi mã hoá MP3 mono 96 kbps. Inference có tính ngẫu nhiên nên lần tạo lại có thể khác checksum; cần nghe và nghiệm thu lại audio trước phát hành. Bộ phát huỷ lời chưa chuẩn bị xong sau 2 giây, không xếp hàng, dừng khi dữ liệu mất hiệu lực/đổi chế độ/đổi giọng/đóng phiên và giải phóng audio focus.
+The preparation step downloads the public model. Prompt generation runs offline, validates the pinned model, preset, and waveform, normalizes the peak to 0.85, and encodes mono MP3 at 96 kbps. Inference is stochastic, so regeneration may produce different checksums; listen to and re-accept the audio before release. The player cancels prompts that have not prepared within two seconds, does not queue prompts, stops when data becomes stale or the mode/voice/session changes, and releases audio focus.
 
-Kiểm tra nội dung tự động trên hai MP3 hiện tại bằng Whisper-small (decode MP3 → PCM float32 mono 16 kHz qua FFmpeg) chưa khớp nguyên văn: bản Nam nhận “mà” thay “bạn”, bản Bắc nhận “cành báo” thay “cảnh báo”. Đây có thể là lỗi ASR hoặc phát âm; chưa có nghe nghiệm thu để phân biệt. Các test MediaPlayer/lifecycle đạt chỉ chứng minh phát/dừng tài nguyên, không chứng minh chất lượng giọng hoặc parity âm sắc.
+Automated content inspection of the two current MP3 files with Whisper-small (MP3 decoded to mono 16 kHz float32 PCM through FFmpeg) did not match the text exactly: the Southern sample was transcribed with “ma” instead of “you,” and the Northern sample with a phrase resembling “warning sign” instead of “warning.” This may be an ASR or pronunciation issue; listening acceptance is still required to distinguish them. MediaPlayer/lifecycle tests prove only playback and stop behavior, not voice quality or acoustic parity.
