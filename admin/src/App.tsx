@@ -57,6 +57,7 @@ import { schemas, type EntitySchema } from "./schemas";
 import { LocalPremium } from "./LocalPremium";
 import { AiProviders } from "./AiProviders";
 import { Operations } from "./Operations";
+import { AuthSettings } from "./AuthSettings";
 import { NewsAudioAction, FeedbackAction, RoadImport } from "./ManagedActions";
 
 const navigation = [
@@ -67,6 +68,7 @@ const navigation = [
   { key: "config", title: "Cấu hình ứng dụng", icon: SlidersHorizontal },
   { key: "providers", title: "Dịch vụ giọng nói", icon: Radio },
   { key: "ai-providers", title: "AI Premium", icon: Bot },
+  { key: "auth-settings", title: "Xác thực", icon: ShieldCheck },
   { key: "managed-roads", title: "Đường, biển và camera", icon: MapPinned },
   { key: "managed-news", title: "Tin đọc Premium", icon: Newspaper },
   {
@@ -290,6 +292,8 @@ export default function App() {
             <Operations notify={setToast} onDirty={setDirty} />
           ) : route.key === "ai-providers" ? (
             <AiProviders notify={setToast} onDirty={setDirty} />
+          ) : route.key === "auth-settings" ? (
+            <AuthSettings notify={setToast} onDirty={setDirty} />
           ) : route.key === "config" ||
             route.key === "providers" ||
             route.key === "managed/config" ? (
