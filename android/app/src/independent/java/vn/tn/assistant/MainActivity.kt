@@ -756,8 +756,15 @@ class MainActivity : Activity() {
 
     private fun showPrivacy() {
         narrator.interrupt()
-        AlertDialog.Builder(this).setTitle("Thông tin sử dụng dữ liệu TN")
+        AlertDialog.Builder(this).setTitle("Mục đích sử dụng dữ liệu TN")
             .setMessage("TN lưu thông tin tài khoản, thiết bị và phiên đăng nhập trên máy chủ TN. Khi bạn nhấn Nói, âm thanh được gửi tới dịch vụ nhận dạng đã cấu hình. Nội dung cần tổng hợp được gửi tới dịch vụ TTS. Vị trí chỉ dùng khi bạn cấp quyền và yêu cầu thời tiết. Quyền điều khiển nhạc và hiển thị trên ứng dụng khác là tùy chọn; bạn có thể thu hồi trong Cài đặt Android. Mật khẩu được băm trên máy chủ; khóa dịch vụ không được đóng gói trong APK.")
+            .setPositiveButton("ĐÃ HIỂU", null).show()
+    }
+
+    private fun showTerms() {
+        narrator.interrupt()
+        AlertDialog.Builder(this).setTitle("Điều khoản sử dụng TN")
+            .setMessage("TN Assistant là trợ lý giọng nói dành cho ô tô do TN cung cấp. Bạn đồng ý sử dụng TN cho mục đích hợp pháp, không can thiệp vận hành xe, và chịu trách nhiệm với nội dung bạn yêu cầu. Tài khoản, thiết bị và phiên đăng nhập được lưu trên máy chủ TN; dữ liệu âm thanh/chỉ định chỉ được xử lý khi tính năng tương ứng được kích hoạt. Các tính năng Premium được cấp qua gói dịch vụ, mã kích hoạt hoặc liên kết Zalo theo chính sách công bố trong ứng dụng. TN có thể cập nhật nội dung này; tiếp tục sử dụng nghĩa là bạn chấp nhận phiên bản hiện tại.")
             .setPositiveButton("ĐÃ HIỂU", null).show()
     }
 
@@ -1729,7 +1736,8 @@ class MainActivity : Activity() {
             "overlay" -> requestSettingsPermission(3)
             "notification" -> requestSettingsPermission(2)
             "updates" -> checkForUpdate()
-            "privacy", "terms" -> showPrivacy()
+            "privacy" -> showPrivacy()
+            "terms" -> showTerms()
             "guide" -> renderGuide()
             "support-email" -> runCatching { startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:support@tnfastvn.com"))) }
             "wake" -> setWakeEnabled(!TnWakeService.consented(this))
