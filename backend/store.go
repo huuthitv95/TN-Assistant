@@ -19,10 +19,10 @@ import (
 	"time"
 )
 
-//go:embed migrations/001_initial.sql migrations/002_runtime_tables.sql
+//go:embed migrations/001_initial.sql migrations/002_runtime_tables.sql migrations/003_email_auth.sql migrations/004_external_identities.sql
 var migrationFiles embed.FS
 
-const latestMigrationVersion = 2
+const latestMigrationVersion = 4
 
 var migrationPlan = []struct {
 	version int
@@ -30,6 +30,8 @@ var migrationPlan = []struct {
 }{
 	{1, "migrations/001_initial.sql"},
 	{2, "migrations/002_runtime_tables.sql"},
+	{3, "migrations/003_email_auth.sql"},
+	{4, "migrations/004_external_identities.sql"},
 }
 
 // requiredSchemaColumns is intentionally kept in code rather than inferred from
@@ -38,7 +40,7 @@ var migrationPlan = []struct {
 // treat that database as supported merely because schema_migrations looks right.
 var requiredSchemaColumns = map[string][]string{
 	"schema_migrations":      {"version", "applied_at"},
-	"users":                  {"id", "username", "name", "role", "password_hash", "device_limit", "created_at"},
+	"users":                  {"id", "username", "name", "role", "password_hash", "device_limit", "created_at", "email", "email_verified"},
 	"devices":                {"id", "user_id", "name", "created_at"},
 	"sessions":               {"id", "user_id", "device_id", "access_hash", "refresh_hash", "family", "access_expires", "refresh_expires", "revoked"},
 	"settings":               {"user_id", "data"},
@@ -54,6 +56,7 @@ var requiredSchemaColumns = map[string][]string{
 	"azure_tts_usage":        {"month_utc", "chars"},
 	"managed_roads":          {"id", "kind", "latitude", "longitude", "data"},
 	"managed_road_index":     {"id", "min_lat", "max_lat", "min_lon", "max_lon"},
+	"external_identities":    {"provider", "subject", "user_id", "email", "created_at"},
 }
 
 type Object = map[string]any
@@ -61,6 +64,8 @@ type Config struct {
 	DBPath, Addr, AdminUser, AdminPassword, ProviderFile, WebhookSecret, PublicURL, StaticDir, DownloadDir string
 	RuntimeMode                                                                                            string
 	AccessTTL                                                                                              time.Duration
+	GoogleJWKSURL                                                                                          string
+	GoogleClientID                                                                                         string
 }
 type Server struct {
 	db                     *sql.DB
@@ -253,11 +258,24 @@ func validateSchemaShape(db schemaQueryer, expectedVersion int) error {
 				continue
 			}
 		}
+		// External identities arrive with migration 004.
+		if expectedVersion < 4 && table == "external_identities" {
+			continue
+		}
 		columns, columnErr := schemaTableColumns(db, table)
 		if columnErr != nil {
 			return columnErr
 		}
 		for _, column := range required {
+			// Email columns arrive with migration 003; a database still at
+			// version 1 or 2 validates without them mid-upgrade.
+			if expectedVersion < 3 && table == "users" && (column == "email" || column == "email_verified") {
+				continue
+			}
+			// External identities arrive with migration 004.
+			if expectedVersion < 4 && table == "external_identities" {
+				continue
+			}
 			if _, ok := columns[column]; !ok {
 				return fmt.Errorf("required schema table %q is missing column %q", table, column)
 			}

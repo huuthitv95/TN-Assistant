@@ -504,6 +504,391 @@
         }
       }
     },
+    "/v1/auth/methods": {
+      "get": {
+        "operationId": "get_v1_auth_methods",
+        "description": "Public discovery of the authentication methods the server currently allows. The response lists registration and login availability per method (tn_account, google, zalo) plus guest registration and the configured TN-account login identifier; disabled methods are reported as disabled, never omitted.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMethods"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role or ownership denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/auth/verify-email": {
+      "post": {
+        "operationId": "post_v1_auth_verify_email",
+        "description": "Complete email verification with a hashed one-time token. INVALID_VERIFICATION rejects a wrong token (attempt-capped), VERIFICATION_EXPIRED reports an expired or absent pending verification, and VERIFICATION_ATTEMPTS_EXCEEDED rate-limits brute force at 429.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_VERIFICATION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role or ownership denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Expired or absent pending verification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "VERIFICATION_ATTEMPTS_EXCEEDED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailVerificationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/resend-verification": {
+      "post": {
+        "operationId": "post_v1_auth_resend_verification",
+        "description": "Reissue a pending verification token. Requires a pending verification and the configured hourly resend limit; RESEND_LIMIT is returned at 429 when exceeded. EMAIL_DELIVERY_NOT_CONFIGURED is returned at 503 when no email provider is configured — the server never pretends delivery.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role or ownership denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "EMAIL_DELIVERY_NOT_CONFIGURED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": null,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "No pending verification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RESEND_LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailResendRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/start": {
+      "post": {
+        "operationId": "post_v1_auth_google_start",
+        "description": "Begin claude-opus-5 Sign-In: issues a single-use challenge the client must embed as the ID-token nonce. GOOGLE_REGISTRATION_DISABLED or GOOGLE_LOGIN_DISABLED is returned at 403 when the auth configuration disables claude-opus-5.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleStartResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Method disabled by auth configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GOOGLE_NOT_CONFIGURED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleStartRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/complete": {
+      "post": {
+        "operationId": "post_v1_auth_google_complete",
+        "description": "Complete claude-opus-5 Sign-In. The backend verifies the RS256 signature against the provider JWKS, issuer, audience, expiration, and the issued one-time challenge nonce, then resolves the account by the stable claude-opus-5 sub identity. A matching email alone never merges accounts; a verified guest device may be upgraded in place. The ID token is never treated as a TN access token.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "GOOGLE_CHALLENGE_INVALID (unknown, expired or replayed challenge)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "GOOGLE_TOKEN_INVALID / GOOGLE_TOKEN_EXPIRED / GOOGLE_NONCE_MISMATCH",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role or ownership denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleCompleteRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/capabilities": {
       "get": {
         "operationId": "get_v1_capabilities",
@@ -5147,6 +5532,150 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/v1/admin/settings/auth": {
+      "get": {
+        "operationId": "get_v1_admin_settings_auth",
+        "description": "Administrator-only view of the backend-controlled authentication configuration: per-method registration/login switches, the TN-account login identifier, email policy settings, email delivery readiness (honest not_configured when no provider is configured), and the current revision for optimistic concurrency.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role or ownership denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "put_v1_admin_settings_auth",
+        "description": "Administrator-only authentication configuration update. The body requires exactly revision and config; a stale revision returns CONFIG_CONFLICT at 409. An invalid configuration returns INVALID_AUTH_CONFIG at 400 and nothing is persisted. Changes are audit-logged as auth.config.update and persist across restarts. Enabling google login requires enabling google registration.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_AUTH_CONFIG",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator bearer required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable or not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFIG_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthSettingsUpdate"
+              }
+            }
+          }
+        }
       }
     },
     "/v1/admin/users": {
@@ -13844,6 +14373,12 @@
             "minLength": 1,
             "maxLength": 240,
             "description": "Required when device_id is supplied; ignored when device_id is omitted."
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "description": "Optional email address. Normalized (trimmed, lower-cased) and validated server-side; uniqueness is enforced case-insensitively with EMAIL_TAKEN at 409. When the auth configuration requires email, EMAIL_REQUIRED is returned at 400 for an omitted or blank address; when verification is required, registration leaves the address unverified until POST /v1/auth/verify-email completes."
           }
         },
         "required": [
@@ -13870,6 +14405,154 @@
               "device_name"
             ]
           }
+        ]
+      },
+      "EmailVerificationRequest": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "user_id",
+          "token"
+        ]
+      },
+      "EmailResendRequest": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ]
+      },
+      "AuthMethods": {
+        "type": "object",
+        "properties": {
+          "registration": {
+            "type": "object",
+            "properties": {
+              "tn_account": {
+                "type": "boolean"
+              },
+              "google": {
+                "type": "boolean"
+              },
+              "zalo": {
+                "type": "boolean"
+              },
+              "guest": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tn_account",
+              "google",
+              "zalo",
+              "guest"
+            ]
+          },
+          "login": {
+            "type": "object",
+            "properties": {
+              "tn_account": {
+                "type": "boolean"
+              },
+              "google": {
+                "type": "boolean"
+              },
+              "zalo": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tn_account",
+              "google",
+              "zalo"
+            ]
+          },
+          "tn_account_identifier": {
+            "type": "string",
+            "enum": [
+              "username",
+              "email",
+              "username_or_email"
+            ]
+          }
+        },
+        "required": [
+          "registration",
+          "login"
+        ]
+      },
+      "GoogleStartRequest": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "GoogleStartResponse": {
+        "type": "object",
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 64,
+            "description": "Single-use nonce to embed as the ID-token nonce claim; consumed exactly once and expires in 10 minutes."
+          },
+          "expires_in": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "challenge",
+          "expires_in"
+        ]
+      },
+      "GoogleCompleteRequest": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "device_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "id_token": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "The provider ID token (JWS compact serialization). Verified server-side; never treated as a TN access token."
+          },
+          "challenge": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "device_id",
+          "device_name",
+          "id_token",
+          "challenge"
         ]
       },
       "DrivingAreaRequest": {
@@ -13933,6 +14616,42 @@
           "detected"
         ],
         "additionalProperties": false
+      },
+      "AuthSettingsUpdate": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The complete desired configuration; mergeable partial updates are accepted."
+          }
+        },
+        "required": [
+          "revision",
+          "config"
+        ]
+      },
+      "AuthSettingsResponse": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "config": {
+            "$ref": "#/components/schemas/AuthMethods"
+          },
+          "email_delivery": {
+            "type": "object",
+            "description": "Honest delivery readiness: configured=false,state=not_configured when no email provider is set up."
+          }
+        },
+        "required": [
+          "config"
+        ]
       },
       "ManagedRoad": {
         "type": "object",

@@ -97,6 +97,23 @@ func zaloHtml(w http.ResponseWriter, status int, title, message, code, authorize
 }
 
 func (s *Server) zaloAuth(w http.ResponseWriter, r *http.Request) error {
+	// The auth configuration is checked before any provider credentials are
+	// consulted so a disabled method fails with its own stable code instead of
+	// leaking provider-setup state.
+	authCfg, e := s.authConfig()
+	if e != nil {
+		return e
+	}
+	if r.URL.Path == "/v1/auth/zalo/start" {
+		// Zalo linking both registers a new account and logs an existing one
+		// in; both switches must allow it.
+		if e := requireRegistrationMethodCfg(authCfg, "zalo"); e != nil {
+			return e
+		}
+		if e := requireLoginMethodCfg(authCfg, "zalo"); e != nil {
+			return e
+		}
+	}
 	p, e := s.zaloConfig()
 	if e != nil {
 		return e

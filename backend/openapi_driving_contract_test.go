@@ -128,7 +128,7 @@ func TestOpenAPIDrivingContract(t *testing.T) {
 		t.Fatal("/v1/ready 503 must not use ErrorBody")
 	}
 	register := objectAt(t, spec, "components", "schemas", "RegisterRequest")
-	if !reflect.DeepEqual(sortedKeys(register["properties"].(map[string]any)), []string{"device_id", "device_name", "name", "password", "username"}) {
+	if !reflect.DeepEqual(sortedKeys(register["properties"].(map[string]any)), []string{"device_id", "device_name", "email", "name", "password", "username"}) {
 		t.Fatalf("registration schema properties drifted: %#v", register["properties"])
 	}
 	if !reflect.DeepEqual(stringSlice(t, register["required"]), []string{"username", "password"}) {

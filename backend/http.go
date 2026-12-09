@@ -106,6 +106,21 @@ func (s *Server) Handler() http.Handler {
 			}
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/v1/auth/google/") {
+			if e := s.handleGoogleAuthAPI(w, r, Object{"segment": strings.TrimPrefix(r.URL.Path, "/v1/auth/google/")}); e != nil {
+				fail(w, e)
+			}
+			return
+		}
+		if r.URL.Path == "/v1/auth/methods" && r.Method == "GET" {
+			cfg, e := s.authConfig()
+			if e != nil {
+				fail(w, e)
+				return
+			}
+			send(w, 200, publicAuthMethods(cfg))
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/v1/auth/") {
 			if e := s.auth(w, r); e != nil {
 				fail(w, e)
@@ -189,7 +204,20 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.Path == "/v1/auth/register" {
 		return s.registerTN(w, r)
 	}
+	if r.URL.Path == "/v1/auth/verify-email" {
+		return s.verifyEmailCompletion(w, r)
+	}
+	if r.URL.Path == "/v1/auth/resend-verification" {
+		return s.resendEmailVerification(w, r)
+	}
 	m, e := body(r)
+	if e != nil {
+		return e
+	}
+	// The database pool holds a single connection, so every s.db read must
+	// happen before the transaction below opens. The config snapshot is taken
+	// here and used inside the transaction.
+	authCfg, e := s.authConfig()
 	if e != nil {
 		return e
 	}
@@ -201,6 +229,9 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) error {
 	var uid, did, family string
 	switch r.URL.Path {
 	case "/v1/auth/guest":
+		if e := requireRegistrationMethodCfg(authCfg, "guest"); e != nil {
+			return e
+		}
 		did = str(m, "device_id")
 		name := str(m, "device_name")
 		if len(did) < 8 || len(did) > 128 || name == "" {
@@ -225,9 +256,40 @@ func (s *Server) auth(w http.ResponseWriter, r *http.Request) error {
 			return e
 		}
 	case "/v1/auth/login":
+		if e := requireLoginMethodCfg(authCfg, "tn_account"); e != nil {
+			return e
+		}
 		var pass string
-		e = tx.QueryRow("SELECT id,password_hash FROM users WHERE username=?", str(m, "username")).Scan(&uid, &pass)
+		identifier := str(m, "username")
+		query := "SELECT id,password_hash FROM users WHERE username=?"
+		{
+			switch authCfg.Login.TNAccount.Identifier {
+			case "email":
+				if normalized, nerr := normalizeEmail(identifier); nerr == nil {
+					identifier = normalized
+					query = "SELECT id,password_hash FROM users WHERE lower(email)=lower(?) AND email IS NOT NULL AND email != ''"
+				}
+			case "username_or_email":
+				if normalized, nerr := normalizeEmail(identifier); nerr == nil && strings.Contains(normalized, "@") {
+					// An email-shaped identifier matches the email column first;
+					// the original username lookup remains the fallback.
+					var eid, epass string
+					eerr := tx.QueryRow("SELECT id,password_hash FROM users WHERE lower(email)=lower(?) AND email IS NOT NULL AND email != ''", normalized).Scan(&eid, &epass)
+					if eerr == nil {
+						uid, pass = eid, epass
+						break
+					}
+					if !errors.Is(eerr, sql.ErrNoRows) {
+						return eerr
+					}
+				}
+			}
+		}
+		if uid == "" {
+			e = tx.QueryRow(query, identifier).Scan(&uid, &pass)
+		}
 		if e != nil || bcrypt.CompareHashAndPassword([]byte(pass), []byte(str(m, "password"))) != nil {
+			uid = ""
 			return problem(401, "INVALID_CREDENTIALS", "Invalid username or password")
 		}
 		if str(m, "device_id") != "" {
@@ -310,7 +372,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, p *Principal) error
 	}
 	switch {
 	case path == "/v1/me" && method == "GET":
-		send(w, 200, Object{"user": p.User, "device": p.Device, "entitlements": s.entitlements(uid), "premium_features": s.premiumFeatures(uid), "local_premium": s.localPremium(uid), "account_plan": s.accountPlan(uid), "device_limit": p.User["device_limit"]})
+		emailVerified := false
+		s.db.QueryRow("SELECT email_verified FROM users WHERE id=?", uid).Scan(&emailVerified)
+		send(w, 200, Object{"user": p.User, "device": p.Device, "entitlements": s.entitlements(uid), "premium_features": s.premiumFeatures(uid), "local_premium": s.localPremium(uid), "account_plan": s.accountPlan(uid), "device_limit": p.User["device_limit"], "email_verified": emailVerified})
 	case path == "/v1/me" && method == "DELETE":
 		if admin {
 			return problem(409, "ADMIN_SELF_DELETE", "Use another administrator to delete this administrator account")

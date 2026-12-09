@@ -47,8 +47,13 @@ func TestFreshDatabaseAppliesAllMigrationsAndCreatesManagedIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.db.Close()
-	if got := migrationHistory(t, s.db); len(got) != 2 || got[0] != 1 || got[1] != 2 {
-		t.Fatalf("migration history = %v, want [1 2]", got)
+	if got := migrationHistory(t, s.db); len(got) != latestMigrationVersion {
+		t.Fatalf("migration history = %v, want [1..%d]", got, latestMigrationVersion)
+	}
+	for i, v := range migrationHistory(t, s.db) {
+		if v != i+1 {
+			t.Fatalf("migration history = %v, want sequential from 1", migrationHistory(t, s.db))
+		}
 	}
 	if err = validateSupportedSchema(s.db, latestMigrationVersion); err != nil {
 		t.Fatal(err)
@@ -90,8 +95,8 @@ func TestVersionOneDatabaseUpgradePreservesDataAndBackfillsManagedIndex(t *testi
 	if err = s.db.QueryRow("SELECT count(*) FROM managed_road_index idx JOIN managed_roads roads ON roads.rowid=idx.id WHERE roads.id='road-1'").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("managed index count = %d, err=%v", count, err)
 	}
-	if got := migrationHistory(t, s.db); len(got) != 2 || got[1] != 2 {
-		t.Fatalf("migration history = %v, want [1 2]", got)
+	if got := migrationHistory(t, s.db); len(got) != latestMigrationVersion {
+		t.Fatalf("migration history = %v, want [1..%d]", got, latestMigrationVersion)
 	}
 }
 

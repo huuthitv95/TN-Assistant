@@ -29,6 +29,11 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request, p *Principal) err
 			return problem(405, "METHOD_NOT_ALLOWED", "GET required")
 		}
 		return s.adminOperations(w, r)
+	case "settings":
+		if len(pieces) != 2 || id != "auth" {
+			return problem(404, "NOT_FOUND", "Unknown settings resource")
+		}
+		return s.handleAuthConfigAPI(w, r, p)
 	case "ai":
 		return s.adminAI(w, r, p, pieces)
 	case "premium-local":

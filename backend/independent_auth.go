@@ -88,15 +88,25 @@ func (s *Server) bindLoginDevice(tx *sql.Tx, uid string, m Object) (string, erro
 }
 
 func (s *Server) registerTN(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireRegistrationMethod("tn_account"); err != nil {
+		return err
+	}
 	m, err := body(r)
 	if err != nil {
 		return err
 	}
 	for key := range m {
-		if !allowedType(key, []string{"username", "password", "name", "device_id", "device_name"}) {
+		if !allowedType(key, []string{"username", "password", "name", "email", "device_id", "device_name"}) {
 			return problem(400, "INVALID_REGISTRATION", "Unknown registration field")
 		}
 	}
+	email, verificationRequired, err := s.registrationEmail(m)
+	if err != nil {
+		return err
+	}
+	// Resolve the verification expiry now: the database pool has a single
+	// connection, so no s.db query may run once the transaction below opens.
+	emailExpiryMinutes := s.authEmailExpiry()
 	username, password := strings.TrimSpace(str(m, "username")), str(m, "password")
 	if !tnUsername.MatchString(username) {
 		return problem(400, "INVALID_USERNAME", "Username must contain 3..64 letters, digits, dots, underscores or hyphens")
@@ -171,6 +181,9 @@ func (s *Server) registerTN(w http.ResponseWriter, r *http.Request) error {
 		if _, err = tx.Exec("UPDATE sessions SET revoked=1 WHERE user_id=?", uid); err != nil {
 			return err
 		}
+		if err = storeRegistrationEmail(tx, uid, email); err != nil {
+			return err
+		}
 	} else {
 		if _, err = tx.Exec("INSERT INTO users(id,username,name,role,password_hash,created_at) VALUES(?,?,?,'user',?,?)", uid, username, name, string(passwordHash), now()); err != nil {
 			return problem(409, "USERNAME_TAKEN", "Username is unavailable")
@@ -181,7 +194,15 @@ func (s *Server) registerTN(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	if err = runtimeAudit(tx, uid, "tn_account_registered", Object{"guest_upgraded": principal != nil, "device_bound": did != ""}); err != nil {
+	if err = storeRegistrationEmail(tx, uid, email); err != nil {
+		return err
+	}
+	if verificationRequired {
+		if _, err = s.beginEmailVerification(tx, uid, email, emailExpiryMinutes); err != nil {
+			return err
+		}
+	}
+	if err = runtimeAudit(tx, uid, "tn_account_registered", Object{"guest_upgraded": principal != nil, "device_bound": did != "", "email_provided": email != ""}); err != nil {
 		return err
 	}
 	out, err := s.tokens(tx, uid, did, "")
