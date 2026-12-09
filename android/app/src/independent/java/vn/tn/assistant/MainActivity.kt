@@ -188,6 +188,12 @@ class MainActivity : Activity() {
     private val welcomeClickGate = ClickGate()
     private var authMode = "choice"
     private var guestButton: Button? = null
+    // Backend-controlled auth method discovery (GET /v1/auth/methods). Cached
+    // briefly so the choice screen renders instantly, then refreshed; a failed
+    // discovery leaves every button visible so no user is locked out.
+    @Volatile private var authMethods: JSONObject? = null
+    @Volatile private var authMethodsFetchedAt = 0L
+    private var authMethodsFetchInFlight = false
     private var zaloFromSettings = false
     private var zaloAttempt: JSONObject? = null
     @Volatile private var zaloRevision = 0
@@ -700,6 +706,9 @@ class MainActivity : Activity() {
         guestButton = null
         if (authMode == "choice") {
             val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            // Discover the backend-controlled method configuration; the fetched
+            // snapshot re-renders this screen once it arrives.
+            fetchAuthMethods()
             val icon = ImageView(this).apply {
                 setImageDrawable(TnWelcomeAppMark(this@MainActivity))
                 tag = "tnAccountChoiceMark"
@@ -713,15 +722,23 @@ class MainActivity : Activity() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             form.addView(icon, LinearLayout.LayoutParams(dp(90), dp(90)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(18) })
-            form.addView(button("ĐĂNG NHẬP BẰNG ZALO") { beginZalo() })
+            if (authMethodEnabled("login", "zalo") || authMethodEnabled("registration", "zalo")) {
+                form.addView(button("ĐĂNG NHẬP BẰNG ZALO") { beginZalo() })
+            }
             val status = label(message.ifBlank { "Chọn tài khoản TN, đăng nhập bằng Zalo hoặc tiếp tục với tài khoản tạm thời." }).apply { setTextColor(Color.LTGRAY); gravity = Gravity.CENTER }
             form.addView(status); statusView = status
             val surface = TnOnboardingSurface(this, 4, "Đăng nhập TN Assistant", "Đăng nhập để có trải nghiệm cá nhân hóa tốt nhất",
                 "TÀI KHOẢN TN", { authMode = "login"; renderAuth() }, "TẠO TÀI KHOẢN TN", { authMode = "register"; renderAuth() })
-            val anonymous = button("TIẾP TỤC KHÔNG ĐĂNG KÝ") { beginGuestSession(status) }
-            anonymous.setTextColor(Color.rgb(170, 220, 240))
-            guestButton = anonymous
-            form.addView(anonymous)
+            // Disabled methods disappear from the entry screen entirely, per
+            // the backend's public auth-method configuration.
+            if (!authMethodEnabled("login", "tn_account")) surface.primaryButton.visibility = View.GONE
+            if (!authMethodEnabled("registration", "tn_account")) surface.secondaryButton?.visibility = View.GONE
+            if (authMethodEnabled("registration", "guest")) {
+                val anonymous = button("TIẾP TỤC KHÔNG ĐĂNG KÝ") { beginGuestSession(status) }
+                anonymous.setTextColor(Color.rgb(170, 220, 240))
+                guestButton = anonymous
+                form.addView(anonymous)
+            }
             surface.setContent(form); authSurface = surface
             setContentView(surface); attachGuidance(surface, "choice")
             return
@@ -730,11 +747,17 @@ class MainActivity : Activity() {
         val registering = authMode == "register"
         val username = styledField("Tên đăng nhập", false)
         val password = styledField("Mật khẩu, tối thiểu 10 ký tự", true)
+        val email = styledField("Email (không bắt buộc)", false).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
         val name = styledField("Tên hiển thị", false)
         val status = label(message.ifBlank { if (registering) "Tạo tài khoản riêng của bạn trên TN." else "Nhập tài khoản TN để tiếp tục." }).apply { setTextColor(Color.LTGRAY); textSize = 14f }
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(8), 0) }
         form.addView(username); form.addView(password)
-        if (registering) form.addView(name)
+        if (registering) {
+            form.addView(email)
+            form.addView(name)
+        }
         val terms = CheckBox(this).apply { text = "Tôi xác nhận tạo tài khoản TN và đã đọc thông tin sử dụng dữ liệu"; setTextColor(Color.WHITE); textSize = 14f }
         if (registering) {
             form.addView(terms)
@@ -745,7 +768,7 @@ class MainActivity : Activity() {
             if (registering) "Thông tin dùng để tạo tài khoản TN Assistant" else "Tài khoản TN của bạn", if (registering) "TẠO TÀI KHOẢN" else "ĐĂNG NHẬP", {
                 narrator.interrupt()
                 if (registering && !terms.isChecked) status("Vui lòng đọc thông tin sử dụng dữ liệu và xác nhận trước khi tạo tài khoản.")
-                else authenticate(username.text.toString(), password.text.toString(), name.text.toString(), registering)
+                else authenticate(username.text.toString(), password.text.toString(), email.text.toString(), name.text.toString(), registering)
             }, if (registering) "ĐÃ CÓ TÀI KHOẢN" else "TẠO TÀI KHOẢN TN", {
                 authMode = if (registering) "login" else "register"; renderAuth()
             })
@@ -766,6 +789,39 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Điều khoản sử dụng TN")
             .setMessage("TN Assistant là trợ lý giọng nói dành cho ô tô do TN cung cấp. Bạn đồng ý sử dụng TN cho mục đích hợp pháp, không can thiệp vận hành xe, và chịu trách nhiệm với nội dung bạn yêu cầu. Tài khoản, thiết bị và phiên đăng nhập được lưu trên máy chủ TN; dữ liệu âm thanh/chỉ định chỉ được xử lý khi tính năng tương ứng được kích hoạt. Các tính năng Premium được cấp qua gói dịch vụ, mã kích hoạt hoặc liên kết Zalo theo chính sách công bố trong ứng dụng. TN có thể cập nhật nội dung này; tiếp tục sử dụng nghĩa là bạn chấp nhận phiên bản hiện tại.")
             .setPositiveButton("ĐÃ HIỂU", null).show()
+    }
+
+    private fun authMethodEnabled(group: String, method: String): Boolean {
+        val cached = authMethods ?: return true
+        return cached.optJSONObject(group)?.optJSONObject(method)?.optBoolean("enabled", true) ?: true
+    }
+
+    private fun fetchAuthMethods() {
+        if (authMethodsFetchInFlight) return
+        if (System.currentTimeMillis() - authMethodsFetchedAt < 5 * 60 * 1000L && authMethods != null) return
+        authMethodsFetchInFlight = true
+        worker.execute {
+            try {
+                val methods = api("/v1/auth/methods", null, null, "GET")
+                main.post {
+                    authMethodsFetchInFlight = false
+                    authMethods = methods
+                    authMethodsFetchedAt = System.currentTimeMillis()
+                    // Re-render the choice screen with the fresh configuration
+                    // only while the user is still looking at it.
+                    if (authPageRevision > 0 && authMode == "choice" && setupStep == 4 && !isFinishing && !isDestroyed) {
+                        renderAuth()
+                    }
+                }
+            } catch (_: Exception) {
+                main.post {
+                    authMethodsFetchInFlight = false
+                    // Keep every button visible on failure; retry on the next
+                    // visit to the choice screen.
+                    authMethodsFetchedAt = 0L
+                }
+            }
+        }
     }
 
     private fun beginZalo(fromSettings: Boolean = false, presentation: String = "web") {
@@ -1174,7 +1230,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun authenticate(username: String, password: String, name: String, register: Boolean) {
+    private fun authenticate(username: String, password: String, email: String, name: String, register: Boolean) {
         if (authenticationBusy) return
         if (username.isBlank() || password.isBlank()) {
             status("Nhập tên đăng nhập và mật khẩu.")
@@ -1189,7 +1245,13 @@ class MainActivity : Activity() {
             try {
                 val payload = JSONObject().put("username", username.trim()).put("password", password)
                     .put("device_id", deviceId).put("device_name", deviceName())
-                if (register) payload.put("name", name.trim().ifBlank { username.trim() })
+                if (register) {
+                    payload.put("name", name.trim().ifBlank { username.trim() })
+                    // Optional: an empty address stays absent so the server's
+                    // email_required policy (not the client) decides rejection.
+                    val address = email.trim()
+                    if (address.isNotEmpty()) payload.put("email", address)
+                }
                 val session = api(if (register) "/v1/auth/register" else "/v1/auth/login", payload, null)
                 main.post {
                     authenticationBusy = false
