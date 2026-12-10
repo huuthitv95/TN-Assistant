@@ -175,7 +175,10 @@ func (s *Server) handleAuthConfigAPI(w http.ResponseWriter, r *http.Request, p *
 		if err != nil {
 			return err
 		}
-		send(w, 200, Object{"config": publicAuthMethods(cfg), "email_delivery": s.emailDeliveryReadiness()})
+		// publicAuthMethods nests revision inside config; expose it at the top
+		// level as well because CONTRACT.md documents the revision as part of
+		// the GET response and the admin page sends it back on PUT.
+		send(w, 200, Object{"revision": cfg.Revision, "config": publicAuthMethods(cfg), "email_delivery": s.emailDeliveryReadiness()})
 		return nil
 	case "PUT":
 		m, err := body(r)
@@ -217,7 +220,7 @@ func (s *Server) handleAuthConfigAPI(w http.ResponseWriter, r *http.Request, p *
 		if err = s.commitAuthConfig(next, str(p.User, "id")); err != nil {
 			return err
 		}
-		send(w, 200, Object{"config": publicAuthMethods(next)})
+		send(w, 200, Object{"revision": next.Revision, "config": publicAuthMethods(next)})
 		return nil
 	}
 	return problem(405, "METHOD_NOT_ALLOWED", "GET/PUT required")
