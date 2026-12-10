@@ -136,8 +136,15 @@ func (s *Server) tnCommandAssistant(input Object) (Object, error) {
 			return tnSpeechReply("Đang mở "+query, Object{"type": "OpenApp", "payload": Object{"package_name": packageName}}), nil
 		}
 	}
-	if strings.HasPrefix(normalized, "phat nhac") || strings.HasPrefix(normalized, "mo nhac") || strings.HasPrefix(normalized, "phat bai") {
-		return tnSpeechReply("Đang chuyển lệnh phát nhạc tới ứng dụng media trên thiết bị.", Object{"type": "PlayMusicApp", "payload": Object{"query": strings.TrimSpace(text)}}), nil
+	if query := firstTNCommandRemainder(text, "phát nhạc", "mở nhạc", "phát bài", "bật nhạc", "phát", "mở"); query != "" && (strings.HasPrefix(normalized, "phat nhac") || strings.HasPrefix(normalized, "mo nhac") || strings.HasPrefix(normalized, "phat bai") || strings.HasPrefix(normalized, "bat nhac")) {
+		if len([]rune(query)) > 180 {
+			return nil, problem(400, "INVALID_QUERY", "Music request is too long")
+		}
+		speech := "Đang chuyển lệnh phát nhạc tới ứng dụng media trên thiết bị."
+		if strings.HasPrefix(normalized, "phat bai") || strings.HasPrefix(normalized, "phat nhac") {
+			speech = "Đang phát " + query + " qua ứng dụng nhạc trên thiết bị."
+		}
+		return tnSpeechReply(speech, Object{"type": "PlayMusicApp", "payload": Object{"query": query}}), nil
 	}
 	unknown := tnSpeechReply("Lệnh này chưa có trong TN Assistant.", nil)
 	// Commands-only clients still receive the spoken fallback. QA/tools must

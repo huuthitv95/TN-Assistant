@@ -44,10 +44,24 @@ internal object TnExternalMediaApp {
         val packageName = normalizePackage(selected)
             ?: return outcome(details, "failed", "media_app_invalid_package")
         if (packageName == context.packageName) return outcome(details, "failed", "media_app_invalid_package")
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
-            ?: return outcome(details, "failed", "media_app_unavailable")
         details.put("media_app_package", packageName)
-        if (!launch(intent.setPackage(packageName))) return outcome(details, "failed", "media_app_launch_refused")
+        val query = payload.optString("query").trim()
+        val base = context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: return outcome(details, "failed", "media_app_unavailable")
+        // A spoken request such as “phát bài X” must hand the song request to
+        // the media app, not just open it. MEDIA_PLAY_FROM_SEARCH is the
+        // standard contract; the launch intent carries the query as a fallback
+        // for apps that read extras after starting. The receipt stays honest:
+        // success means the intent started, not that the song is playing.
+        val intent: Intent = if (query.isNotBlank()) {
+            val search = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                .setPackage(packageName)
+                .putExtra("query", query)
+                .putExtra(android.app.SearchManager.QUERY, query)
+            if (launch(search)) search else base.putExtra("query", query)
+        } else base
+        if (!launch(intent)) return outcome(details, "failed", "media_app_launch_refused")
+        if (query.isNotBlank()) details.put("query_sent", true)
         // Dispatch only: the target app owns playback, so the user is asked to
         // check it rather than being told the requested content is playing.
         details.put("completion_verified", false).put("interaction_required", true)

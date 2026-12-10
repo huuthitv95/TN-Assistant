@@ -619,7 +619,7 @@ class TnUserSettingsSurface(
         if (!wakeWordAvailable) { description(card, "Nhận diện “Xin chào TN” thuộc quyền Premium. Câu lệnh giọng nói cơ bản vẫn dùng được trong gói Basic."); row(card, "Nâng cấp TN Premium", "") { action("premium") } }
         else {
             toggle(card, "Kích hoạt TN bằng “Xin chào TN”", "wake_word_enabled", false)
-            description(card, "Khi bật, TN dùng micro để nhận “Xin chào Ti En” hoặc “Xin chào Tê Nờ” trên thiết bị. Lượt nói sau khi nhận từ đánh thức được gửi tới máy chủ TN. Có thể tắt nghe nền từ thông báo micro.")
+            description(card, "Khi bật, TN dùng micro để nhận “Xin chào Ti En” (tên trợ lý TN Assistant). Các cách phát âm như “Xin chào Tê Nờ” vẫn được nhận. Lượt nói sau khi nhận từ đánh thức được gửi tới máy chủ TN. Có thể tắt nghe nền từ thông báo micro.")
             choice(card, "Ngủ khi không nói tiếp", "conversation_idle_timeout_ms", listOf(5, 10, 15, 30, 60).map { "$it giây" to (it * 1000).toString() }, "10000")
             choice(card, "Im lặng để thực thi câu lệnh", "command_end_silence_ms", listOf("0,5 giây" to "500", "1 giây" to "1000", "1,5 giây" to "1500", "2 giây" to "2000", "3 giây" to "3000"), "1000")
             toggle(card, "Chia sẻ dữ liệu", "wake_word_data_sharing", false)

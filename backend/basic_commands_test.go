@@ -229,6 +229,30 @@ func TestTNRouterPreservesNavigationTextAcrossVietnameseInputForms(t *testing.T)
 	}
 }
 
+func TestTNRouterExtractsSongQueryForMusicPlayback(t *testing.T) {
+	server := &Server{}
+	for _, test := range []struct{ text, query string }{
+		{"Phát nhạc Không Môn Đăng Hộ Đối", "Không Môn Đăng Hộ Đối"},
+		{"phat bai Hoa Hai Duong", "Hoa Hai Duong"},
+		{"Mở nhạc Tro Choi Âm Nhạc", "Tro Choi Âm Nhạc"},
+		{"Bật nhạc Đà Lạt về đêm", "Đà Lạt về đêm"},
+	} {
+		out, err := server.tnCommandAssistant(Object{"text": test.text})
+		if err != nil {
+			t.Fatalf("%q: %v", test.text, err)
+		}
+		directives := objectDirectives(out)
+		if len(directives) == 0 || str(directives[0], "type") != "PlayMusicApp" {
+			t.Errorf("%q: missing PlayMusicApp directive", test.text)
+			continue
+		}
+		payload := directives[0]["payload"].(map[string]any)
+		if got := str(payload, "query"); got != test.query {
+			t.Errorf("%q: got song query %q, want %q", test.text, got, test.query)
+		}
+	}
+}
+
 func TestTNRouterRecognizesApplicationAliasesWithAndWithoutAccents(t *testing.T) {
 	server := &Server{}
 	for _, test := range []struct{ text, app string }{
