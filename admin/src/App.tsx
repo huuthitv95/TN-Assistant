@@ -139,12 +139,10 @@ export default function App() {
     }
     function hash() {
       if (dirtyRef.current && currentRoute().key !== routeRef.current) {
+        // Keep the hash change so browser Back keeps working (replaceState
+        // used to swallow the history entry and make Back look dead); the
+        // pendingRoute modal decides whether to stay or discard.
         setPendingRoute(window.location.hash.slice(1));
-        window.history.replaceState(
-          null,
-          "",
-          acceptedHash.current || "#/overview",
-        );
         return;
       }
       acceptedHash.current = window.location.hash;
@@ -177,8 +175,10 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [dirty]);
   function navigate(key: string) {
-    if (dirty) setPendingRoute(`/${key}`);
-    else window.location.hash = `/${key}`;
+    // The hashchange guard decides whether the switch needs a discard
+    // confirmation; setting the hash here keeps one code path for links,
+    // clicks and browser Back.
+    window.location.hash = `/${key}`;
   }
   if (!session) return <Login onLogin={(value) => setSession(value)} />;
   const title = navigation.find((item) => item.key === route.key)?.title;
@@ -346,7 +346,12 @@ export default function App() {
               <button
                 autoFocus
                 className="button"
-                onClick={() => setPendingRoute("")}
+                onClick={() => {
+                  // Restore the route the user came from; hashchange re-runs
+                  // the guard, which accepts it because the key is unchanged.
+                  window.location.hash = acceptedHash.current || "#/overview";
+                  setPendingRoute("");
+                }}
               >
                 Tiếp tục chỉnh sửa
               </button>
@@ -355,8 +360,10 @@ export default function App() {
                 onClick={() => {
                   dirtyRef.current = false;
                   setDirty(false);
-                  window.location.hash = pendingRoute;
                   setPendingRoute("");
+                  acceptedHash.current = window.location.hash;
+                  setRoute(currentRoute());
+                  setMenu(false);
                 }}
               >
                 Bỏ thay đổi

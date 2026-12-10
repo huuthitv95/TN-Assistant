@@ -49,11 +49,11 @@ class TnUserSettingsSurface(
         typeface = chrome.medium
         setTextColor(chrome.cyan); visibility = GONE; background = chrome.ripple()
         isFocusable = true; contentDescription = "Quay lại cài đặt"
-        setOnClickListener { root(selected, true) }
+        setOnClickListener { back() }
     }
     private val breadcrumbArrow = chrome.icon(R.drawable.tn_settings_ic_header_arrow).apply {
         visibility = GONE
-        setOnClickListener { root(selected, true) }
+        setOnClickListener { back() }
         contentDescription = "Quay lại cài đặt"
     }
     private val closeButton = ImageButton(context).apply {
@@ -86,6 +86,8 @@ class TnUserSettingsSurface(
     private var selected = 0
     private var selectedByClick: Int? = null
     private var detail: String? = null
+    // LIFO chain of nested detail pages; Back walks it instead of jumping to root.
+    private val detailStack = mutableListOf<String>()
     internal class DataPageRequest(val key: String, var scrollY: Int = 0)
     private var loadingPage: DataPageRequest? = null
     private var drawer: View? = null
@@ -233,8 +235,29 @@ class TnUserSettingsSurface(
             return true
         }
         drawer?.let { (it as TnSettingsDrawerSurface).dismiss(); return true }
-        if (detail != null) { root(selected, true); return true }
+        if (detail != null) {
+            if (detailStack.isNotEmpty()) {
+                val parent = detailStack.removeAt(detailStack.lastIndex)
+                // Suppress sub()'s push: this transition goes back, not deeper.
+                detail = null
+                openDetailPage(parent)
+            } else root(selected, true)
+            return true
+        }
         return false
+    }
+
+    private fun openDetailPage(title: String) {
+        when (title) {
+            "Tiện ích nổi" -> floating()
+            "Cảnh báo giao thông" -> traffic()
+            "Xin chào TN" -> wake()
+            "Mục đích sử dụng dữ liệu" -> privacy()
+            "Tài khoản" -> accountDetails()
+            "Thông tin tài khoản" -> planDetails()
+            "Cài đặt nâng cao" -> advanced()
+            else -> root(selected, true)
+        }
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -304,7 +327,7 @@ class TnUserSettingsSurface(
     private fun root(index: Int, move: Boolean) {
         loadingPage = null
         pauseRoadMonitor()
-        detail = null; heading.text = "Cài đặt"; heading.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        detail = null; detailStack.clear(); heading.text = "Cài đặt"; heading.gravity = Gravity.START or Gravity.CENTER_VERTICAL
         breadcrumb.visibility = GONE; body.removeAllViews(); anchors.clear()
         groups.indices.forEach { group ->
             val parent = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -371,6 +394,9 @@ class TnUserSettingsSurface(
     private fun sub(title: String, build: (LinearLayout) -> Unit) {
         loadingPage = null
         pauseRoadMonitor()
+        // Moving from one detail page into a nested one records the parent so
+        // Back can walk the chain; a reload of the same page keeps the stack.
+        if (detail != null && detail != title) detailStack.add(detail!!)
         detail = title; heading.text = title; heading.gravity = Gravity.CENTER
         breadcrumb.visibility = VISIBLE; body.removeAllViews()
         val card = card(body); build(card); trimDivider(card); scroll.scrollTo(0, 0); requestLayout()

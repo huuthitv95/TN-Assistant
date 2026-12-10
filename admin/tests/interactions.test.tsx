@@ -73,10 +73,13 @@ describe("Admin interaction with TEST API fixtures (not production data)", () =>
     expect(
       within(dialog).getByRole("heading", { name: "Bỏ thay đổi chưa lưu?" }),
     ).toBeInTheDocument();
-    expect(window.location.hash).toBe("#/config");
+    // The hash change is kept so browser Back still works; the modal owns
+    // the stay-or-discard decision.
+    expect(window.location.hash).toBe("#/overview");
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Tiếp tục chỉnh sửa" }),
     );
+    expect(window.location.hash).toBe("#/config");
     expect(input).toHaveValue('{"welcome_enabled":false}');
   });
   it("presents read failure with retry and returns to login when refresh rejected", async () => {
