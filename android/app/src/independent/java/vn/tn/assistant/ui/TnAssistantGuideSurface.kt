@@ -136,6 +136,9 @@ class TnAssistantGuideSurface(context: Context, private val close: () -> Unit, p
                         lastCommandAt = now
                         selected?.isSelected = false; selected = this; isSelected = true
                         command(value)
+                        // A chosen guide command executes on the home surface;
+                        // the selection menu hides itself immediately.
+                        closeWithAnimation()
                     }
                 }
                 flow.addView(chip, ViewGroup.LayoutParams(-2, -2))

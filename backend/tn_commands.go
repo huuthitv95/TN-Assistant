@@ -147,7 +147,14 @@ func (s *Server) tnCommandAssistant(input Object) (Object, error) {
 	if strings.HasPrefix(normalized, "mo video") || strings.HasPrefix(normalized, "xem video") || strings.HasPrefix(normalized, "phat video") || strings.HasPrefix(normalized, "mo tv") || strings.HasPrefix(normalized, "xem tv") || strings.HasPrefix(normalized, "mo truyen hinh") || strings.HasPrefix(normalized, "xem truyen hinh") {
 		query := firstTNCommandRemainder(text, "mở video", "xem video", "phát video", "mở tv", "xem tv", "mở truyền hình", "xem truyền hình")
 		directiveType, speech := "PlayVideoApp", "Đang mở video qua ứng dụng video trên thiết bị."
-		if strings.Contains(normalized, "tv") || strings.Contains(normalized, "truyen hinh") {
+		tvWord := false
+		for _, word := range strings.Fields(normalized) {
+			if word == "tv" || strings.Contains(word, "truyen hinh") {
+				tvWord = true
+				break
+			}
+		}
+		if tvWord || strings.Contains(normalized, "truyen hinh") {
 			directiveType = "PlayTVApp"
 			speech = "Đang mở truyền hình qua ứng dụng TV trên thiết bị."
 			if query != "" {

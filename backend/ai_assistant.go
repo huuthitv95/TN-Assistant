@@ -312,7 +312,7 @@ func commandHandled(out Object) bool {
 
 func isManagedNewsRequest(text string) bool {
 	value := strings.ToLower(strings.TrimSpace(text))
-	for _, phrase := range []string{"đọc bản tin đã lưu", "đọc bản tin tn", "điểm báo tn", "tin tức hôm nay", "đọc tin tức hôm nay", "đọc tin hôm nay"} {
+	for _, phrase := range []string{"đọc bản tin đã lưu", "đọc bản tin tn", "điểm báo tn", "tin tức hôm nay", "đọc tin tức hôm nay", "đọc tin hôm nay", "tin thời sự hôm nay", "nghe tin tức hôm nay", "nghe tin thời sự hôm nay"} {
 		if value == phrase || strings.HasPrefix(value, phrase+" ") || strings.HasPrefix(value, phrase+"?") {
 			return true
 		}
@@ -433,8 +433,13 @@ func (s *Server) assistantResult(r *http.Request, p *Principal, m Object, mode, 
 		managedNewsError = err
 	}
 	command, e := s.commandAssistant(r, p, m)
-	if e != nil && managedNewsError != nil {
-		return nil, managedNewsError
+	if managedNewsError != nil {
+		// A managed-news request must report its own state (disabled, not
+		// ready, premium required) instead of letting the generic command
+		// fallback hide the real cause.
+		if mode == "commands" || e != nil || !commandHandled(command) {
+			return nil, managedNewsError
+		}
 	}
 	if mode == "commands" {
 		return command, e
