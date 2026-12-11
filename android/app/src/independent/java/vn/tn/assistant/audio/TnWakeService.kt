@@ -62,6 +62,27 @@ class TnWakeService : Service() {
     private val recorderLock = Any()
 
     override fun onBind(intent: Intent?) = null
+
+    // Clearing the app from recents must not end an explicitly enabled wake
+    // listener: the manifest keeps this service out of task removal
+    // (stopWithTask=false) and this hook re-asserts the running listener so
+    // aggressive OEM task cleanup cannot silently drop consented listening.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val current = run ?: return
+        if (active.get() && runs.isCurrent(current) && consented(this) && microphoneAllowed(this)) {
+            main.post {
+                if (active.get() && runs.isCurrent(current)) {
+                    runCatching {
+                        val notification = notification(message)
+                        if (Build.VERSION.SDK_INT >= 30) startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                        else startForeground(NOTIFICATION, notification)
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         backend = TnVoiceBackendClient(this)
