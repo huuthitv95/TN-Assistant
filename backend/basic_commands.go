@@ -184,7 +184,7 @@ func basicYouTubeCommand(text string) Object {
 	}
 
 	var query string
-	for _, prefix := range []string{"tim tren youtube", "tim youtube", "tim video tren youtube", "mo video", "phat video", "tim video", "tim"} {
+	for _, prefix := range []string{"tim tren youtube", "tim youtube", "tim video tren youtube", "mo video", "phat video", "mo phim", "xem phim", "tim video", "tim"} {
 		candidate := strings.TrimSpace(firstTNCommandRemainder(clean, prefix))
 		if candidate == "" {
 			continue

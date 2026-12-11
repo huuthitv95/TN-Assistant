@@ -312,7 +312,7 @@ func commandHandled(out Object) bool {
 
 func isManagedNewsRequest(text string) bool {
 	value := strings.ToLower(strings.TrimSpace(text))
-	for _, phrase := range []string{"đọc bản tin đã lưu", "đọc bản tin tn", "điểm báo tn", "tin tức hôm nay", "đọc tin tức hôm nay", "đọc tin hôm nay", "tin thời sự hôm nay", "nghe tin tức hôm nay", "nghe tin thời sự hôm nay"} {
+	for _, phrase := range []string{"đọc bản tin đã lưu", "đọc bản tin tn", "điểm báo tn", "tin tức hôm nay", "đọc tin tức hôm nay", "đọc tin hôm nay", "tin thời sự hôm nay", "nghe tin tức hôm nay", "nghe tin thời sự hôm nay", "nghe tin tức", "tin tức bóng đá"} {
 		if value == phrase || strings.HasPrefix(value, phrase+" ") || strings.HasPrefix(value, phrase+"?") {
 			return true
 		}

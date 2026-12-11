@@ -131,16 +131,26 @@ func (s *Server) tnCommandAssistant(input Object) (Object, error) {
 		packages := map[string]string{
 			"ban do": "com.google.android.apps.maps", "google maps": "com.google.android.apps.maps", "maps": "com.google.android.apps.maps",
 			"youtube": "com.google.android.youtube", "spotify": "com.spotify.music", "chrome": "com.android.chrome", "trinh duyet chrome": "com.android.chrome",
+			"vtv go": "vn.vtv.vtvgo", "ung dung vtv go": "vn.vtv.vtvgo", "mytv": "mytvnet.mobileb2c", "ung dung mytv": "mytvnet.mobileb2c",
 		}
 		if packageName := packages[normalizeTNCommand(query)]; packageName != "" {
 			return tnSpeechReply("Đang mở "+query, Object{"type": "OpenApp", "payload": Object{"package_name": packageName}}), nil
 		}
 	}
+	// Nearby POI searches open the map application with the search query,
+	// mirroring the original navigation guidance chips.
+	if strings.Contains(normalized, "tram xang") && strings.Contains(normalized, "gan") || strings.HasPrefix(normalized, "tim tram xang") {
+		return tnSpeechReply("Đang tìm trạm xăng gần đây trên bản đồ.", Object{"type": "MapDirection", "payload": Object{"url": "https://www.google.com/maps/search/?api=1&query=" + url.QueryEscape("trạm xăng gần đây"), "query": "trạm xăng gần đây"}}), nil
+	}
 	// Radio/channel, video and TV requests hand playback to the app the account
-	// selected in Settings, mirroring the PlayMusicApp contract.
-	if query := firstTNCommandRemainder(text, "mở kênh", "phát kênh", "bật kênh", "phát radio", "mở radio", "bật radio"); query != "" && (strings.HasPrefix(normalized, "mo kenh ") || strings.HasPrefix(normalized, "phat kenh ") || strings.HasPrefix(normalized, "bat kenh ") || strings.HasPrefix(normalized, "phat radio") || strings.HasPrefix(normalized, "mo radio") || strings.HasPrefix(normalized, "bat radio")) {
+	// selected in Settings, mirroring the PlayMusicApp contract. A bare radio
+	// request opens the radio app without a station query.
+	if query := firstTNCommandRemainder(text, "mở kênh", "phát kênh", "bật kênh", "phát radio", "mở radio", "bật radio"); (query != "" || strings.HasPrefix(normalized, "mo radio") || strings.HasPrefix(normalized, "phat radio") || strings.HasPrefix(normalized, "bat radio")) && (strings.HasPrefix(normalized, "mo kenh") || strings.HasPrefix(normalized, "phat kenh") || strings.HasPrefix(normalized, "bat kenh") || strings.HasPrefix(normalized, "phat radio") || strings.HasPrefix(normalized, "mo radio") || strings.HasPrefix(normalized, "bat radio")) {
 		if len([]rune(query)) > 180 {
 			return nil, problem(400, "INVALID_QUERY", "Radio request is too long")
+		}
+		if query == "" {
+			return tnSpeechReply("Đang mở radio qua ứng dụng radio trên thiết bị.", Object{"type": "PlayRadioApp", "payload": Object{"query": ""}}), nil
 		}
 		return tnSpeechReply("Đang mở kênh "+query+" qua ứng dụng radio trên thiết bị.", Object{"type": "PlayRadioApp", "payload": Object{"query": query}}), nil
 	}
@@ -168,7 +178,7 @@ func (s *Server) tnCommandAssistant(input Object) (Object, error) {
 		}
 		return tnSpeechReply(speech, Object{"type": directiveType, "payload": Object{"query": query}}), nil
 	}
-	if query := firstTNCommandRemainder(text, "phát nhạc", "mở nhạc", "phát bài", "bật nhạc", "phát", "mở"); query != "" && (strings.HasPrefix(normalized, "phat nhac") || strings.HasPrefix(normalized, "mo nhac") || strings.HasPrefix(normalized, "phat bai") || strings.HasPrefix(normalized, "bat nhac")) {
+	if query := firstTNCommandRemainder(text, "phát nhạc", "mở nhạc", "phát bài", "mở bài", "bật nhạc", "phát", "mở"); query != "" && (strings.HasPrefix(normalized, "phat nhac") || strings.HasPrefix(normalized, "mo nhac") || strings.HasPrefix(normalized, "phat bai") || strings.HasPrefix(normalized, "mo bai") || strings.HasPrefix(normalized, "bat nhac")) {
 		if len([]rune(query)) > 180 {
 			return nil, problem(400, "INVALID_QUERY", "Music request is too long")
 		}
