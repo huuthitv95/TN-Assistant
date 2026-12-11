@@ -48,18 +48,12 @@ internal object TnExternalMediaApp {
         val query = payload.optString("query").trim()
         val base = context.packageManager.getLaunchIntentForPackage(packageName)
             ?: return outcome(details, "failed", "media_app_unavailable")
-        // A spoken request such as “phát bài X” must hand the song request to
-        // the media app, not just open it. MEDIA_PLAY_FROM_SEARCH is the
-        // standard contract; the launch intent carries the query as a fallback
-        // for apps that read extras after starting. The receipt stays honest:
-        // success means the intent started, not that the song is playing.
-        val intent: Intent = if (query.isNotBlank()) {
-            val search = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-                .setPackage(packageName)
-                .putExtra("query", query)
-                .putExtra(android.app.SearchManager.QUERY, query)
-            if (launch(search)) search else base.putExtra("query", query)
-        } else base
+        // A spoken request such as “phát bài X” hands the song request to the
+        // media app by opening its real launcher intent with the query as an
+        // extra; apps that read extras after starting pick it up. Exactly one
+        // intent is dispatched. The receipt stays honest: success means the
+        // intent started, not that the song is playing.
+        val intent: Intent = if (query.isNotBlank()) base.putExtra("query", query) else base
         if (!launch(intent)) return outcome(details, "failed", "media_app_launch_refused")
         if (query.isNotBlank()) details.put("query_sent", true)
         // Dispatch only: the target app owns playback, so the user is asked to

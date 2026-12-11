@@ -244,11 +244,11 @@ class TnDirectiveExecutorRuntimeTest {
         TnIsolatedActivityPreferences(context).use {
             val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             try {
-                val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java, String::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
+                val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java, String::class.java, java.lang.Long.TYPE, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
                 // No action ID: this component test deliberately does not send
                 // a fabricated result to the production action receipt API.
                 val input = batch(action("PlayerVolume", "", volume("adjust_volume").put("adjust_level", -1).put("adjust_percentage", 20)))
-                val result = method.invoke(activity, input, "", "", { true }) as TnDirectiveExecutor.Summary
+                val result = method.invoke(activity, input, "", "", 0L, { true }) as TnDirectiveExecutor.Summary
                 assertEquals(TnDirectiveExecutor.Summary(), result)
                 assertEquals(manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 20 / 100, manager.getStreamVolume(AudioManager.STREAM_MUSIC))
             } finally {
@@ -497,11 +497,11 @@ class TnMediaControlsRuntimeTest {
                 TnIsolatedActivityPreferences(context).use {
                     val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
                     try {
-                        val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java, String::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
+                        val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java, String::class.java, java.lang.Long.TYPE, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
                         // Deliberately no ID: component evidence must not fabricate production receipts.
                         val response = JSONObject().put("directives", JSONArray().put(JSONObject().put("type", "PlayerMP3")
                             .put("payload", JSONObject().put("command", "music_control_stop"))))
-                        assertEquals(TnDirectiveExecutor.Summary(), method.invoke(activity, response, "", "", { true }))
+                        assertEquals(TnDirectiveExecutor.Summary(), method.invoke(activity, response, "", "", 0L, { true }))
                         assertEquals(listOf("pause"), player.calls.toList())
                         assertEquals(PlaybackState.STATE_PAUSED, player.state.get())
                     } finally { instrumentation.runOnMainSync { activity.finish() } }
@@ -608,13 +608,13 @@ class TnPhoneGrantedRuntimeTest {
                 val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
                 try {
                     val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java,
-                        String::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
+                        String::class.java, java.lang.Long.TYPE, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
                     val input = JSONObject().put("directives", JSONArray().put(JSONObject().put("type", "PhoneCall").put("payload", payload())))
-                    assertEquals(TnDirectiveExecutor.Summary(interactionRequired = 1), method.invoke(activity, input, "", "", { true }))
+                    assertEquals(TnDirectiveExecutor.Summary(interactionRequired = 1), method.invoke(activity, input, "", "", 0L, { true }))
                     assertEquals("5551234567", seen.poll(1, TimeUnit.SECONDS)!!.data!!.schemeSpecificPart)
                     instrumentation.runOnMainSync { assertTrue(activity.moveTaskToBack(true)) }
                     instrumentation.waitForIdleSync()
-                    assertEquals(TnDirectiveExecutor.Summary(failed = 1), method.invoke(activity, input, "", "", { true }))
+                    assertEquals(TnDirectiveExecutor.Summary(failed = 1), method.invoke(activity, input, "", "", 0L, { true }))
                     assertNull("Background call reached Android", seen.poll(200, TimeUnit.MILLISECONDS))
                 } finally { instrumentation.runOnMainSync { activity.finish() } }
             }
@@ -686,11 +686,11 @@ class TnEmulatedCallRuntimeTest {
             val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             try {
                 val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java,
-                    String::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
+                    String::class.java, java.lang.Long.TYPE, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
                 val input = JSONObject().put("directives", JSONArray().put(JSONObject().put("type", "PhoneCall")
                     .put("payload", JSONObject().put("phone_number", "5551234567"))))
                 attempted = true
-                assertEquals(TnDirectiveExecutor.Summary(interactionRequired = 1), method.invoke(activity, input, "", "", { true }))
+                assertEquals(TnDirectiveExecutor.Summary(interactionRequired = 1), method.invoke(activity, input, "", "", 0L, { true }))
                 val deadline = SystemClock.elapsedRealtime() + 10000
                 while (states().all { it == "0" } && SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
                 assertTrue("Android's emulated modem never received the outgoing call", states().any { it == "2" })
@@ -988,9 +988,9 @@ class TnCalendarProviderRuntimeTest {
                 try {
                     val label = name + "_activity"
                     val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java,
-                        String::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
+                        String::class.java, java.lang.Long.TYPE, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
                     val input = JSONObject().put("directives", JSONArray().put(JSONObject().put("type", "Alerts").put("payload", payload(label))))
-                    assertEquals(TnDirectiveExecutor.Summary(), method.invoke(activity, input, "", "", { true }))
+                    assertEquals(TnDirectiveExecutor.Summary(), method.invoke(activity, input, "", "", 0L, { true }))
                     assertNotNull("Activity did not persist its reminder", eventId(label))
                 } finally { instrumentation.runOnMainSync { activity.finish() } }
             }
@@ -1103,8 +1103,8 @@ class TnAlarmControlsRuntimeTest {
                 val date = java.util.Calendar.getInstance().apply { add(java.util.Calendar.HOUR_OF_DAY, 2); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
                 val p = payload(date).put("message", label)
                 val input = JSONObject().put("directives", JSONArray().put(JSONObject().put("type", "Alerts").put("payload", p)))
-                val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java, String::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
-                val result = method.invoke(activity, input, "", "", { true }) as TnDirectiveExecutor.Summary
+                val method = MainActivity::class.java.getDeclaredMethod("executeDirectives", JSONObject::class.java, String::class.java, String::class.java, java.lang.Long.TYPE, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
+                val result = method.invoke(activity, input, "", "", 0L, { true }) as TnDirectiveExecutor.Summary
                 assertEquals(TnDirectiveExecutor.Summary(interactionRequired = 1), result)
                 val deadline = SystemClock.elapsedRealtime() + 8000
                 while (sql("SELECT count(*) FROM alarm_templates WHERE label='$label' AND enabled=1;") != "1" && SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
