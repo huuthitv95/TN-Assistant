@@ -136,6 +136,31 @@ func (s *Server) tnCommandAssistant(input Object) (Object, error) {
 			return tnSpeechReply("Đang mở "+query, Object{"type": "OpenApp", "payload": Object{"package_name": packageName}}), nil
 		}
 	}
+	// Radio/channel, video and TV requests hand playback to the app the account
+	// selected in Settings, mirroring the PlayMusicApp contract.
+	if query := firstTNCommandRemainder(text, "mở kênh", "phát kênh", "bật kênh", "phát radio", "mở radio", "bật radio"); query != "" && (strings.HasPrefix(normalized, "mo kenh ") || strings.HasPrefix(normalized, "phat kenh ") || strings.HasPrefix(normalized, "bat kenh ") || strings.HasPrefix(normalized, "phat radio") || strings.HasPrefix(normalized, "mo radio") || strings.HasPrefix(normalized, "bat radio")) {
+		if len([]rune(query)) > 180 {
+			return nil, problem(400, "INVALID_QUERY", "Radio request is too long")
+		}
+		return tnSpeechReply("Đang mở kênh "+query+" qua ứng dụng radio trên thiết bị.", Object{"type": "PlayRadioApp", "payload": Object{"query": query}}), nil
+	}
+	if strings.HasPrefix(normalized, "mo video") || strings.HasPrefix(normalized, "xem video") || strings.HasPrefix(normalized, "phat video") || strings.HasPrefix(normalized, "mo tv") || strings.HasPrefix(normalized, "xem tv") || strings.HasPrefix(normalized, "mo truyen hinh") || strings.HasPrefix(normalized, "xem truyen hinh") {
+		query := firstTNCommandRemainder(text, "mở video", "xem video", "phát video", "mở tv", "xem tv", "mở truyền hình", "xem truyền hình")
+		directiveType, speech := "PlayVideoApp", "Đang mở video qua ứng dụng video trên thiết bị."
+		if strings.Contains(normalized, "tv") || strings.Contains(normalized, "truyen hinh") {
+			directiveType = "PlayTVApp"
+			speech = "Đang mở truyền hình qua ứng dụng TV trên thiết bị."
+			if query != "" {
+				speech = "Đang mở kênh " + query + " qua ứng dụng TV trên thiết bị."
+			}
+		} else if query != "" {
+			speech = "Đang mở video " + query + " qua ứng dụng video trên thiết bị."
+		}
+		if len([]rune(query)) > 180 {
+			return nil, problem(400, "INVALID_QUERY", "Video request is too long")
+		}
+		return tnSpeechReply(speech, Object{"type": directiveType, "payload": Object{"query": query}}), nil
+	}
 	if query := firstTNCommandRemainder(text, "phát nhạc", "mở nhạc", "phát bài", "bật nhạc", "phát", "mở"); query != "" && (strings.HasPrefix(normalized, "phat nhac") || strings.HasPrefix(normalized, "mo nhac") || strings.HasPrefix(normalized, "phat bai") || strings.HasPrefix(normalized, "bat nhac")) {
 		if len([]rune(query)) > 180 {
 			return nil, problem(400, "INVALID_QUERY", "Music request is too long")

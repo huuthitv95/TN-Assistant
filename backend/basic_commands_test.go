@@ -299,6 +299,40 @@ func TestIndependentNavigationRetainsDestinationThroughAuthenticatedAPI(t *testi
 	}
 }
 
+func TestTNRouterRoutesRadioVideoAndTVToMediaApps(t *testing.T) {
+	server := &Server{}
+	for _, test := range []struct{ text, kind, query, utter string }{
+		{"Mở kênh VOV Giao thông", "PlayRadioApp", "VOV Giao thông", "Đang mở kênh VOV Giao thông qua ứng dụng radio trên thiết bị."},
+		{"mo kenh VTV1", "PlayRadioApp", "VTV1", "Đang mở kênh VTV1 qua ứng dụng radio trên thiết bị."},
+		{"phát radio âm nhạc", "PlayRadioApp", "âm nhạc", "Đang mở kênh âm nhạc qua ứng dụng radio trên thiết bị."},
+		{"Mở video", "PlayVideoApp", "", "Đang mở video qua ứng dụng video trên thiết bị."},
+		{"xem video bóng đá", "PlayVideoApp", "bóng đá", "Đang mở video bóng đá qua ứng dụng video trên thiết bị."},
+		{"Mở truyền hình", "PlayTVApp", "", "Đang mở truyền hình qua ứng dụng TV trên thiết bị."},
+		{"Mở TV VTV1", "PlayTVApp", "VTV1", "Đang mở kênh VTV1 qua ứng dụng TV trên thiết bị."},
+	} {
+		out, err := server.tnCommandAssistant(Object{"text": test.text})
+		if err != nil {
+			t.Fatalf("%q: %v", test.text, err)
+		}
+		if out["source"] == "tn_command_router_fallback" {
+			t.Errorf("%q still fell through to the fallback", test.text)
+			continue
+		}
+		directives := objectDirectives(out)
+		if len(directives) == 0 || str(directives[0], "type") != test.kind {
+			t.Errorf("%q: missing %s directive", test.text, test.kind)
+			continue
+		}
+		payload := directives[0]["payload"].(map[string]any)
+		if got := str(payload, "query"); got != test.query {
+			t.Errorf("%q: got query %q, want %q", test.text, got, test.query)
+		}
+		if got := str(out, "utterance"); got != test.utter {
+			t.Errorf("%q: utterance %q, want %q", test.text, got, test.utter)
+		}
+	}
+}
+
 func TestIndependentUnknownCommandIsNotMistakenForAHandledIntent(t *testing.T) {
 	server := &Server{}
 	unknown, err := server.tnCommandAssistant(Object{"text": "Giải thích vì sao bầu trời có màu xanh"})

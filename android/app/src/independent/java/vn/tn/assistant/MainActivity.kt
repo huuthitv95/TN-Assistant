@@ -2321,6 +2321,7 @@ class MainActivity : Activity() {
             return
         }
         welcomeRevision.incrementAndGet()
+        cancelSuggestionRestore()
         dismissActionConfirmation()
         val revision = commandRevision.incrementAndGet()
         pendingLocationPermission = null
@@ -2355,7 +2356,7 @@ class MainActivity : Activity() {
                 if (!active()) return@execute
                 handleAssistantResponse(response, token, owner, active)
             } catch (error: Exception) {
-                main.post { if (active()) status(error.message ?: "Lệnh chưa thực hiện được.") }
+                main.post { if (active()) { status(error.message ?: "Lệnh chưa thực hiện được."); scheduleSuggestionRestore() } }
             }
         }
     }
@@ -2375,12 +2376,15 @@ class MainActivity : Activity() {
         main.post {
             if (active() && !summary.cancelled) {
                 if (needsConfirmation) showPendingConfirmation()
-                else status(when {
-                    summary.unsupported > 0 -> "Một số thao tác trong lệnh này chưa được TN hỗ trợ trên thiết bị."
-                    summary.failed > 0 -> "Có thao tác chưa thực hiện được. Hãy kiểm tra quyền và ứng dụng trên thiết bị."
-                    summary.interactionRequired > 0 -> "Yêu cầu đã chuyển tới ứng dụng trên thiết bị. Vui lòng kiểm tra kết quả tại đó."
-                    else -> "TN đã xử lý xong lượt lệnh."
-                })
+                else {
+                    status(when {
+                        summary.unsupported > 0 -> "Một số thao tác trong lệnh này chưa được TN hỗ trợ trên thiết bị."
+                        summary.failed > 0 -> "Có thao tác chưa thực hiện được. Hãy kiểm tra quyền và ứng dụng trên thiết bị."
+                        summary.interactionRequired > 0 -> "Yêu cầu đã chuyển tới ứng dụng trên thiết bị. Vui lòng kiểm tra kết quả tại đó."
+                        else -> "TN đã xử lý xong lượt lệnh."
+                    })
+                    scheduleSuggestionRestore()
+                }
             }
         }
     }
@@ -2439,7 +2443,7 @@ class MainActivity : Activity() {
                 val response = api("/v1/assistant/text", payload, token, expectedGeneration = owner)
                 if (!resumed) return@execute
                 handleAssistantResponse(response, token, owner, active)
-            } catch (error: Exception) { main.post { if (active()) status(error.message ?: "Chưa thực hiện được yêu cầu đã xác nhận.") } }
+            } catch (error: Exception) { main.post { if (active()) { status(error.message ?: "Chưa thực hiện được yêu cầu đã xác nhận."); scheduleSuggestionRestore() } } }
         }
     }
 
@@ -3046,6 +3050,26 @@ class MainActivity : Activity() {
             statusView?.text = text
             homeSurface?.showStatus(text)
         }
+    }
+
+    // After a command finishes, the result stays readable briefly, then the
+    // suggestion chips (Video / Thời tiết / Tin tức…) return on their own
+    // without the user having to open Settings or Hướng dẫn first.
+    private var suggestionRestore: Runnable? = null
+
+    private fun scheduleSuggestionRestore() {
+        cancelSuggestionRestore()
+        val pending = Runnable {
+            suggestionRestore = null
+            homeSurface?.restoreSuggestions()
+        }
+        suggestionRestore = pending
+        main.postDelayed(pending, 4000)
+    }
+
+    private fun cancelSuggestionRestore() {
+        suggestionRestore?.let { main.removeCallbacks(it) }
+        suggestionRestore = null
     }
 
     private fun showLoading(text: String) {

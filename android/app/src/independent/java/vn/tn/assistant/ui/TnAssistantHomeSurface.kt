@@ -221,6 +221,17 @@ class TnAssistantHomeSurface(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
 
+    /** Clears the finished-command status line so the suggestion chips return without rebuilding the surface. */
+    fun restoreSuggestions() {
+        if (guideMode || status.visibility == GONE) return
+        selectedSuggestion = null
+        resetSuggestionTransition()
+        status.text = ""
+        status.visibility = GONE
+        examples.visibility = VISIBLE
+        requestLayout()
+    }
+
     fun setGuideMode(active: Boolean) {
         guideMode = active
         setBackgroundColor(if (active) Color.TRANSPARENT else 0xff000611.toInt())
