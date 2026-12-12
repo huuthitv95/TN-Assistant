@@ -83,7 +83,7 @@ func TestOriginalCloudTTSHTTPUsesSavedVoiceAndSignsEffectiveSpeaker(t *testing.T
 		if got := r.Form.Get("speakerId"); got != wantSpeaker {
 			t.Errorf("effective speaker = %q, want %q", got, wantSpeaker)
 		}
-		canonical := fmt.Sprintf("apikey=fixture-original-keyappSrc=fixtureencodeType=2input=Xin chào TNisAndroidBox=falsespeakerId=%sfixture-original-secret", wantSpeaker)
+		canonical := fmt.Sprintf("apikey=fixture-original-keyappSrc=fixtureencodeType=2input=Xin chào Ti EnisAndroidBox=falsespeakerId=%sfixture-original-secret", wantSpeaker)
 		signature := md5.Sum([]byte(canonical))
 		if r.Form.Get("sig") != hex.EncodeToString(signature[:]) {
 			t.Error("signature did not cover the effective speaker")

@@ -1111,14 +1111,17 @@ func (s *Server) tts(w http.ResponseWriter, r *http.Request, principal *Principa
 		if err != nil {
 			return err
 		}
+		// The assistant always pronounces its own name "Ti En (Assistant)",
+		// never "Tê Nờ"; "Tê Nờ" remains a user wake-word spelling only.
+		spoken := managedSpokenText(str(m, "text"))
 		start := time.Now()
 		var raw []byte
 		var mime string
 		if originalTTSSelected() {
 			voice := str(s.aiSettings(str(principal.User, "id")), "agent_voice")
-			raw, mime, err = s.originalTTSSpeechWithVoice(r.Context(), str(m, "text"), voice)
+			raw, mime, err = s.originalTTSSpeechWithVoice(r.Context(), spoken, voice)
 		} else {
-			raw, mime, err = s.ttsSpeech(r.Context(), str(m, "text"), cfg.TTSURL, cfg.TTSVoice)
+			raw, mime, err = s.ttsSpeech(r.Context(), spoken, cfg.TTSURL, cfg.TTSVoice)
 		}
 		if err != nil {
 			return err
