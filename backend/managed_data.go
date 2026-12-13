@@ -211,6 +211,12 @@ func (s *Server) managedRoadAdmin(w http.ResponseWriter, r *http.Request, p *Pri
 	if e != nil {
 		return e
 	}
+	if len(parts) == 1 && parts[0] == "import-kiki" {
+		if r.Method != "POST" {
+			return problem(405, "METHOD_NOT_ALLOWED", "POST required for Kiki gateway import")
+		}
+		return s.kikiImportHandler(w, r, p, m)
+	}
 	items := []Object{}
 	if len(parts) == 1 && parts[0] == "import" {
 		raw, ok := m["items"].([]any)
