@@ -173,7 +173,10 @@ class MainActivity : Activity() {
     @Volatile private var audioRecorder: AudioRecord? = null
     private var setupStep: Int? = null
     private var setupSurface: TnOnboardingSurface? = null
+    private var setupPermissionRevision = 0L
+    private var setupPermissionPending: TnPermissionOperation? = null
     private var authenticationBusy = false
+    private val setupPermissionRequested = linkedSetOf<String>()
     private var guestBusy = false
     private var authPageRevision = 0
     private var authSurface: TnOnboardingSurface? = null
@@ -214,6 +217,22 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupPermissionRequested.addAll(preferences.getStringSet(
+            "tn_setup_permissions_requested_v3",
+            emptySet<String>(),
+        ).orEmpty())
+        // v2 was persisted as a Boolean by the previous implementation. Do not
+        // read it as a StringSet: SharedPreferences throws ClassCastException
+        // when an existing installation still contains that Boolean value.
+        if (preferences.getBoolean("tn_setup_permissions_requested_v2", false)) {
+            setupPermissionRequested.addAll(
+                TnSetupPermissionPolicy.foregroundPermissions(Build.VERSION.SDK_INT),
+            )
+            preferences.edit()
+                .remove("tn_setup_permissions_requested_v2")
+                .putStringSet("tn_setup_permissions_requested_v3", setupPermissionRequested)
+                .apply()
+        }
         pendingReleaseInstall = runCatching {
             val installedVersionCode = PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
             TnAppRelease.restoreSavedState(
@@ -360,6 +379,8 @@ class MainActivity : Activity() {
         commandRevision.incrementAndGet()
         pendingLocationPermission = null
         audioPermissionPending = null
+        setupPermissionRevision++
+        setupPermissionPending = null
         bootWelcomePermissionRevision++
         bootWelcomePermissionPending = null
         if (hadSession) {
@@ -464,13 +485,21 @@ class MainActivity : Activity() {
     }
 
     private fun overlayGranted() = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
-    private fun missingSetupPermissions(): List<String> = buildList {
-        fun granted(permission: String) = ContextCompat.checkSelfPermission(this@MainActivity, permission) == PackageManager.PERMISSION_GRANTED
-        // Voice onboarding is intentionally microphone-first. Weather and traffic
-        // request location at the moment the user invokes those features instead
-        // of blocking the core assistant setup.
-        if (!granted(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
-    }
+    private fun missingSetupPermissions(): List<String> = TnSetupPermissionPolicy.missingForegroundPermissions(
+        apiLevel = Build.VERSION.SDK_INT,
+        granted = setupPermissionsGranted(),
+    )
+
+    private fun missingBackgroundLocationPermission(): List<String> =
+        TnSetupPermissionPolicy.backgroundPermissions(Build.VERSION.SDK_INT).filter { permission ->
+            ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun setupPermissionsGranted(): Set<String> = TnSetupPermissionPolicy.requiredPermissions(
+        Build.VERSION.SDK_INT,
+    ).filter { permission ->
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }.toSet()
 
     private fun renderSetup(step: Int, message: String = "") {
         homePanelOpen = false
@@ -502,7 +531,7 @@ class MainActivity : Activity() {
         val primary = when {
             selected == 0 -> "BẮT ĐẦU"
             selected == 5 -> "BẮT ĐẦU SỬ DỤNG"
-            selected in 1..3 -> "TIẾP TỤC"
+            selected in 1..3 -> TnSetupPermissionPolicy.primaryActionLabel(selected)
             else -> "TIẾP TỤC"
         }
         val description: CharSequence = if (selected == 5) {
@@ -566,13 +595,62 @@ class MainActivity : Activity() {
     private fun requestSetupPermission() {
         narrator.interrupt()
         val missing = missingSetupPermissions()
-        if (missing.isEmpty() || Build.VERSION.SDK_INT < 23) { renderSetup(2); return }
-        if (preferences.getBoolean("tn_setup_permissions_requested_v2", false) && missing.any { !shouldShowRequestPermissionRationale(it) }) {
+        if (missing.isEmpty() || Build.VERSION.SDK_INT < 23) {
+            val backgroundMissing = missingBackgroundLocationPermission()
+            if (backgroundMissing.isEmpty() || Build.VERSION.SDK_INT < 30) {
+                renderSetup(2)
+            } else {
+                requestBackgroundLocationPermission(backgroundMissing)
+            }
+            return
+        }
+        val requestedBefore = setupPermissionRequested.toSet()
+        val permanentlyDenied = TnSetupPermissionPolicy.permanentlyDeniedPermissions(
+            missing = missing,
+            requestedPermissions = requestedBefore,
+            rationale = ::shouldShowRequestPermissionRationale,
+        )
+        if (permanentlyDenied.isNotEmpty()) {
             openSetupSettings(1)
         } else {
-            preferences.edit().putBoolean("tn_setup_permissions_requested_v2", true).apply()
+            setupPermissionRequested += missing
+            preferences.edit()
+                .putStringSet("tn_setup_permissions_requested_v3", setupPermissionRequested)
+                .apply()
+            setupPermissionRevision++
+            setupPermissionPending = TnPermissionOperation(
+                owner = sessionStore.actionGeneration(),
+                revision = setupPermissionRevision,
+            )
             requestPermissions(missing.toTypedArray(), REQUEST_SETUP_AUDIO)
         }
+    }
+
+    private fun requestBackgroundLocationPermission(missing: List<String>) {
+        if (Build.VERSION.SDK_INT < 30 || missing.isEmpty()) {
+            renderSetup(2)
+            return
+        }
+        val requestedBefore = setupPermissionRequested.toSet()
+        val permanentlyDenied = TnSetupPermissionPolicy.permanentlyDeniedPermissions(
+            missing = missing,
+            requestedPermissions = requestedBefore,
+            rationale = ::shouldShowRequestPermissionRationale,
+        )
+        if (permanentlyDenied.isNotEmpty()) {
+            openSetupSettings(1)
+            return
+        }
+        setupPermissionRequested += missing
+        preferences.edit()
+            .putStringSet("tn_setup_permissions_requested_v3", setupPermissionRequested)
+            .apply()
+        setupPermissionRevision++
+        setupPermissionPending = TnPermissionOperation(
+            owner = sessionStore.actionGeneration(),
+            revision = setupPermissionRevision,
+        )
+        requestPermissions(missing.toTypedArray(), REQUEST_SETUP_BACKGROUND_LOCATION)
     }
 
     private fun openSetupSettings(step: Int) {
@@ -623,7 +701,14 @@ class MainActivity : Activity() {
         val pending = permissionSettingsStep
         permissionSettingsStep = null
         if (pending != null && setupStep == pending) {
-            val granted = when (pending) { 1 -> missingSetupPermissions().isEmpty(); 2 -> notificationGranted(); else -> overlayGranted() }
+            val granted = when (pending) {
+                1 -> TnSetupPermissionPolicy.allSetupPermissionsGranted(
+                    apiLevel = Build.VERSION.SDK_INT,
+                    granted = setupPermissionsGranted(),
+                )
+                2 -> notificationGranted()
+                else -> overlayGranted()
+            }
             if (returnToUserSettingsFromPermission) {
                 returnToUserSettingsFromPermission = false
                 setupStep = null
@@ -673,8 +758,8 @@ class MainActivity : Activity() {
     private fun showPermissionDeferral(step: Int) {
         narrator.interrupt()
         val detail = when (step) {
-            1 -> "Micro dùng khi bạn nhấn Nói. Quyền vị trí chỉ được hỏi khi bạn sử dụng thời tiết hoặc cảnh báo giao thông; bạn có thể cấp sau trong Cài đặt Android."
-            2 -> "TN chưa thể điều khiển trình phát nhạc. Giọng hướng dẫn vẫn hoạt động khi không cấp quyền này."
+            1 -> "TN cần micro, vị trí, danh bạ, gọi điện và trạng thái điện thoại để hoàn tất cài đặt giống ứng dụng gốc. Bạn có thể cấp lại các quyền này trong Cài đặt Android nếu đã từ chối."
+            2 -> TnSetupPermissionPolicy.notificationAccessDeferralMessage
             else -> "TN chưa thể hiển thị nút mở trợ lý trên ứng dụng khác. Bạn vẫn có thể mở TN từ màn hình chính."
         }
         AlertDialog.Builder(this).setTitle("Ứng dụng chưa được cấp quyền")
@@ -2862,11 +2947,37 @@ class MainActivity : Activity() {
                     userSettings?.loadError("Bạn chưa cấp quyền micro/thông báo; nghe “Xin chào TN” vẫn tắt.")
                 }
             }
-            REQUEST_SETUP_AUDIO -> if (setupStep == 1) {
-                if (missingSetupPermissions().isEmpty()) renderSetup(2)
-                else {
-                    renderSetup(1)
-                    showPermissionDeferral(1)
+            REQUEST_SETUP_AUDIO, REQUEST_SETUP_BACKGROUND_LOCATION -> {
+                val pending = setupPermissionPending
+                setupPermissionPending = null
+                val current = TnSetupPermissionPolicy.shouldAdvanceAfterBatchCallback(
+                    pending,
+                    currentOwner = sessionStore.actionGeneration(),
+                    currentRevision = setupPermissionRevision,
+                    activityValid = !isFinishing && !isDestroyed,
+                    callbackCompleted = grantResults.isNotEmpty() && permissions.isNotEmpty(),
+                )
+                if (current && setupStep == 1) {
+                    // Kiki advances from the foreground batch after Android
+                    // completes it, including a partial denial. Background
+                    // location is the sole API 30+ follow-up because Android
+                    // requires it to be requested separately.
+                    val remainingBackground = missingBackgroundLocationPermission()
+                    if (
+                        requestCode == REQUEST_SETUP_BACKGROUND_LOCATION ||
+                        remainingBackground.isEmpty() ||
+                        Build.VERSION.SDK_INT < 30
+                    ) {
+                        renderSetup(2)
+                    } else if (TnSetupPermissionPolicy.foregroundLocationGranted(
+                            Build.VERSION.SDK_INT,
+                            setupPermissionsGranted(),
+                        )
+                    ) {
+                        requestBackgroundLocationPermission(remainingBackground)
+                    } else {
+                        renderSetup(2)
+                    }
                 }
             }
             REQUEST_AUDIO -> {
@@ -2968,6 +3079,8 @@ class MainActivity : Activity() {
         commandRevision.incrementAndGet()
         pendingLocationPermission = null
         audioPermissionPending = null
+        setupPermissionRevision++
+        setupPermissionPending = null
         welcomeRevision.incrementAndGet()
         bootWelcomePermissionRevision++
         bootWelcomePermissionPending = null
@@ -3157,6 +3270,7 @@ class MainActivity : Activity() {
         private const val REQUEST_BOOT_WELCOME_NOTIFICATION = 47
         private const val REQUEST_SETUP_AUDIO = 30
         private const val REQUEST_SETUP_LOCATION = 31
+        private const val REQUEST_SETUP_BACKGROUND_LOCATION = 32
         private const val SAMPLE_RATE = 16000
         private const val MAX_AUDIO_BYTES = 16 shl 20
     }
