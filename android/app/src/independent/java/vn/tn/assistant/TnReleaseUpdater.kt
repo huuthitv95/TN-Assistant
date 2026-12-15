@@ -79,17 +79,35 @@ internal object TnReleaseUpdater {
     private const val MAX_APK_BYTES = 200L * 1024L * 1024L
     private const val APK_MIME = "application/vnd.android.package-archive"
 
+    fun requireSignerCertificates(signingInfoCertificates: List<String>?, legacyCertificates: List<String>?): Set<String> {
+        val selected = when {
+            !signingInfoCertificates.isNullOrEmpty() -> signingInfoCertificates
+            !legacyCertificates.isNullOrEmpty() -> legacyCertificates
+            else -> null
+        } ?: throw IOException("Không xác minh được chữ ký APK TN.")
+        val certificates = selected.toSet()
+        if (certificates.size != selected.size) throw IOException("Chữ ký APK TN không hợp lệ.")
+        return certificates
+    }
+
+    @Suppress("DEPRECATION")
+    fun signatureFlags(sdkInt: Int): Int {
+        return if (sdkInt >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun signerCertificates(info: PackageInfo): Set<String> {
-        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
+        val signingInfoCertificates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners?.map { it.toCharsString() }
         } else {
-            info.signatures
+            null
         }
-        if (signatures.isNullOrEmpty()) throw IOException("Không xác minh được chữ ký APK TN.")
-        val certificates = signatures.map { it.toCharsString() }.toSet()
-        if (certificates.size != signatures.size) throw IOException("Chữ ký APK TN không hợp lệ.")
-        return certificates
+        val legacyCertificates = info.signatures?.map { it.toCharsString() }
+        return requireSignerCertificates(signingInfoCertificates, legacyCertificates)
     }
 
     fun download(activity: Activity, release: TnAppRelease, client: OkHttpClient): File {
@@ -150,12 +168,7 @@ internal object TnReleaseUpdater {
             val expectedHash = release.sha256.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
             if (!MessageDigest.isEqual(actualHash, expectedHash)) throw IOException("SHA-256 APK không khớp.")
 
-            @Suppress("DEPRECATION")
-            val signatureFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                PackageManager.GET_SIGNING_CERTIFICATES
-            } else {
-                PackageManager.GET_SIGNATURES
-            }
+            val signatureFlags = signatureFlags(Build.VERSION.SDK_INT)
             val archive = activity.packageManager.getPackageArchiveInfo(partial.absolutePath, signatureFlags)
                 ?: throw IOException("Tệp tải về không phải APK hợp lệ.")
             if (archive.packageName != release.applicationId ||
