@@ -79,6 +79,7 @@ import vn.tn.assistant.ui.TnZaloPairingSurface
 import vn.tn.assistant.ui.TnZaloWebSurface
 import vn.tn.assistant.ui.TnAssistantHomeSurface
 import vn.tn.assistant.ui.TnHomeSuggestion
+import vn.tn.assistant.ui.TnHomeSuggestionPolicy
 import vn.tn.assistant.ui.TnUserSettingsSurface
 import vn.tn.assistant.ui.TnWelcomeAppMark
 import vn.tn.assistant.ui.TnFloatingControlService
@@ -1481,18 +1482,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun homeSuggestions(): List<TnHomeSuggestion> {
-        val choices = listOf(
-            TnHomeSuggestion("Mở nhạc", R.drawable.tn_home_suggestion_music, "Mở nhạc"),
-            TnHomeSuggestion("Tìm đường", R.drawable.tn_home_suggestion_navigate, "Tìm đường đến địa điểm gần đây"),
-            TnHomeSuggestion("Tin tức", R.drawable.tn_home_suggestion_news, "Tin tức hôm nay"),
-            TnHomeSuggestion("Thời tiết", R.drawable.tn_home_suggestion_utility, "Thời tiết hôm nay"),
-            TnHomeSuggestion("Video", R.drawable.tn_home_suggestion_video, "Mở video")
-        )
-        val offset = preferences.getInt("tn_home_suggestion_offset", 0).let { (it + 1) % choices.size }
-        preferences.edit().putInt("tn_home_suggestion_offset", offset).apply()
-        return (0 until 3).map { choices[(offset + it) % choices.size] }
-    }
+    private fun homeSuggestions(): List<TnHomeSuggestion> =
+        TnHomeSuggestionPolicy.pick(TnHomeSuggestionPolicy.fallbackPool())
 
     private fun renderGuide() {
         welcomeRevision.incrementAndGet()
