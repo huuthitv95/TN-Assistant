@@ -59,13 +59,14 @@ class TnMapDirectionRuntimeTest {
                         JSONObject::class.java,
                         String::class.java,
                         String::class.java,
+                        java.lang.Long.TYPE,
                         kotlin.jvm.functions.Function0::class.java,
                     ).apply { isAccessible = true }
                     fun dispatch(url: String) = JSONObject().put("directives", JSONArray().put(
                         JSONObject().put("type", "MapDirection").put("payload", JSONObject().put("url", url)),
                     ))
 
-                    val accepted = execute.invoke(activity, dispatch(mapUrl), "", "", { true })
+                    val accepted = execute.invoke(activity, dispatch(mapUrl), "", "", 1L, { true })
                     assertEquals(TnDirectiveExecutor.Summary(), accepted)
                     val launched = launches.poll(2, TimeUnit.SECONDS)
                     assertNotNull("MapDirection did not start Android ACTION_VIEW", launched)
@@ -79,7 +80,7 @@ class TnMapDirectionRuntimeTest {
                         "https://www.google.com/search?q=maps",
                     )
                     rejected.forEach { url ->
-                        val summary = execute.invoke(activity, dispatch(url), "", "", { true }) as TnDirectiveExecutor.Summary
+                        val summary = execute.invoke(activity, dispatch(url), "", "", 1L, { true }) as TnDirectiveExecutor.Summary
                         assertEquals("Unsafe or non-map URL was not rejected: $url", 1, summary.failed)
                         assertEquals("Unsafe or non-map URL was treated as unsupported: $url", 0, summary.unsupported)
                         assertNull("Rejected URL reached an external Android app: $url", launches.poll(100, TimeUnit.MILLISECONDS))

@@ -528,7 +528,7 @@ class TnWakeService : Service() {
                 val uri = Uri.parse(it)
                 uri.scheme == "https" && uri.host == "www.google.com" && uri.path.orEmpty().startsWith("/maps/") && launch(Intent(Intent.ACTION_VIEW, uri), turnActive)
             }, app = { pkg ->
-                val intent = if (pkg in setOf("com.google.android.apps.maps", "com.google.android.youtube", "com.spotify.music", "com.android.chrome")) packageManager.getLaunchIntentForPackage(pkg) else null
+                val intent = if (pkg in vn.tn.assistant.actions.TnOpenAppTargets.allowed) packageManager.getLaunchIntentForPackage(pkg) else null
                 intent != null && launch(intent, turnActive)
             }, volume = vn.tn.assistant.actions.TnDirectiveExecutor.androidVolume(this),
             youtube = { payload ->

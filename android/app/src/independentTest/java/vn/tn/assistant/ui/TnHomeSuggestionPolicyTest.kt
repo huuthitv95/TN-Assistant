@@ -109,4 +109,60 @@ class TnHomeSuggestionPolicyTest {
             assertEquals(3, picked.map { it.text }.toSet().size)
         }
     }
+
+    @Test
+    fun everyIconGroupIsEquallyLikelyOnTheBuiltInPool() {
+        // The previous shuffle-then-dedupe draw let music appear ~90% and
+        // weather ~45%; a per-group draw must keep all five groups near 60%.
+        val pool = TnHomeSuggestionPolicy.fallbackPool()
+        val groups = pool.map { it.icon }.toSet()
+        val counts = mutableMapOf<Int, Int>()
+        val draws = 2000
+        repeat(draws) { seed ->
+            TnHomeSuggestionPolicy.pick(pool, 3, Random(seed)).forEach { counts.merge(it.icon, 1, Int::plus) }
+        }
+        groups.forEach { icon ->
+            val share = (counts[icon] ?: 0).toDouble() / draws
+            assertTrue("group $icon share $share outside 0.55..0.65", share in 0.55..0.65)
+        }
+    }
+
+    @Test
+    fun consecutivePicksShareAtMostOneSuggestion() {
+        val pool = TnHomeSuggestionPolicy.fallbackPool()
+        var previous = TnHomeSuggestionPolicy.pick(pool, 3, Random(1))
+        repeat(100) { seed ->
+            val next = TnHomeSuggestionPolicy.pick(pool, 3, Random(seed + 2), previous = previous)
+            val overlap = next.count { item -> previous.any { it.text == item.text } }
+            assertTrue("seed $seed repeated $overlap suggestions", overlap <= 1)
+            previous = next
+        }
+    }
+
+    @Test
+    fun twoItemRequestNeverRepeatsBothPreviousItems() {
+        val pool = TnHomeSuggestionPolicy.fallbackPool()
+        val previous = TnHomeSuggestionPolicy.pick(pool, 2, Random(5))
+        repeat(50) { seed ->
+            val next = TnHomeSuggestionPolicy.pick(pool, 2, Random(seed), previous = previous)
+            assertEquals(2, next.size)
+            assertTrue(next.count { item -> previous.any { it.text == item.text } } <= 1)
+        }
+    }
+
+    @Test
+    fun offsetLikeGeneratedIconIdsStillDeduplicate() {
+        // Icons are resource ids in production but plain ints in tests; both
+        // paths must group by the icon value without assuming drawable names.
+        val pool = listOf(
+            TnHomeSuggestion("A", 0, "A"), TnHomeSuggestion("B", 0, "B"),
+            TnHomeSuggestion("C", 1, "C"), TnHomeSuggestion("D", 1, "D"),
+            TnHomeSuggestion("E", 2, "E"),
+        )
+        repeat(20) { seed ->
+            val picked = TnHomeSuggestionPolicy.pick(pool, 3, Random(seed))
+            assertEquals(3, picked.size)
+            assertEquals(3, picked.map { it.icon }.toSet().size)
+        }
+    }
 }

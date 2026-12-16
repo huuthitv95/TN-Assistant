@@ -184,7 +184,9 @@ func (s *Server) tnCommandAssistant(input Object) (Object, error) {
 		}
 		speech := "Đang chuyển lệnh phát nhạc tới ứng dụng media trên thiết bị."
 		if strings.HasPrefix(normalized, "phat bai") || strings.HasPrefix(normalized, "phat nhac") {
-			speech = "Đang phát " + query + " qua ứng dụng nhạc trên thiết bị."
+			// Dispatch only: the media app owns playback, so TN asks it for the
+			// song instead of claiming it is already playing.
+			speech = "Đang gửi yêu cầu phát " + query + " tới ứng dụng nhạc trên thiết bị."
 		}
 		return tnSpeechReply(speech, Object{"type": "PlayMusicApp", "payload": Object{"query": query}}), nil
 	}

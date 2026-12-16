@@ -118,6 +118,11 @@ func TestSavedDestinationVoiceCommandUsesOnlyTheAuthenticatedOwnersPremiumAddres
 	if directive["type"] != "MapDirection" || str(payload, "query") != "25 Đường Hoa, Quận 1" || point["lat"] != 10.762 || point["lon"] != 106.66 {
 		t.Fatal("saved destination lost its route data", route)
 	}
+	// The client opens MapDirection through payload.url only, so the saved
+	// address must carry a Google Maps URL the device can actually launch.
+	if url := str(payload, "url"); !strings.HasPrefix(url, "https://www.google.com/maps/") {
+		t.Fatal("saved destination has no launchable map url", route)
+	}
 	status, other := call(t, s, "POST", "/v1/assistant/text", tokenB, Object{"request_id": "other-home-route", "mode": "commands", "text": "Chỉ đường về nhà"})
 	if status != 503 || str(other["error"].(map[string]any), "code") != "PROVIDER_NOT_CONFIGURED" {
 		t.Fatal("Basic account should continue through its configured command provider", status, other)

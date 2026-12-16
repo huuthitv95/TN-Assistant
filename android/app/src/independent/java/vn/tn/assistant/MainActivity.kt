@@ -122,6 +122,7 @@ class MainActivity : Activity() {
         }
     }
     private val sessionStore by lazy { TnSessionStore.get(this) }
+    private var lastHomeSuggestions: List<TnHomeSuggestion> = emptyList()
     private val commandRevision = java.util.concurrent.atomic.AtomicLong()
     private val welcomeRevision = java.util.concurrent.atomic.AtomicLong()
     private var bootWelcomePermissionRevision = 0L
@@ -1483,7 +1484,8 @@ class MainActivity : Activity() {
     }
 
     private fun homeSuggestions(): List<TnHomeSuggestion> =
-        TnHomeSuggestionPolicy.pick(TnHomeSuggestionPolicy.fallbackPool())
+        TnHomeSuggestionPolicy.pick(TnHomeSuggestionPolicy.fallbackPool(), previous = lastHomeSuggestions)
+            .also { lastHomeSuggestions = it }
 
     private fun renderGuide() {
         welcomeRevision.incrementAndGet()
@@ -2704,7 +2706,7 @@ class MainActivity : Activity() {
     }
 
     private fun openApp(packageName: String, active: () -> Boolean): Boolean {
-        if (packageName !in setOf("com.google.android.apps.maps", "com.google.android.youtube", "com.spotify.music", "com.android.chrome")) return false
+        if (packageName !in vn.tn.assistant.actions.TnOpenAppTargets.allowed) return false
         val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
         return startIntent(intent, active)
     }
@@ -3158,14 +3160,19 @@ class MainActivity : Activity() {
 
     // After a command finishes, the result stays readable briefly, then the
     // suggestion chips (Video / Thời tiết / Tin tức…) return on their own
-    // without the user having to open Settings or Hướng dẫn first.
+    // without the user having to open Settings or Hướng dẫn first. They come
+    // back as a fresh trio so the same chips do not stay frozen for the whole
+    // activity lifetime.
     private var suggestionRestore: Runnable? = null
 
     private fun scheduleSuggestionRestore() {
         cancelSuggestionRestore()
         val pending = Runnable {
             suggestionRestore = null
-            homeSurface?.restoreSuggestions()
+            homeSurface?.let { surface ->
+                surface.setSuggestions(homeSuggestions()) { command -> sendCommand(command) }
+                surface.restoreSuggestions()
+            }
         }
         suggestionRestore = pending
         main.postDelayed(pending, 4000)

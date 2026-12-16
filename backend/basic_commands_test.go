@@ -250,6 +250,11 @@ func TestTNRouterExtractsSongQueryForMusicPlayback(t *testing.T) {
 		if got := str(payload, "query"); got != test.query {
 			t.Errorf("%q: got song query %q, want %q", test.text, got, test.query)
 		}
+		// Dispatch only: the media app owns playback, so the spoken reply must
+		// not claim the song is already playing.
+		if utter := str(out, "utterance"); strings.Contains(utter, "Đang phát") {
+			t.Errorf("%q: utterance claims playback: %q", test.text, utter)
+		}
 	}
 }
 

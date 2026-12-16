@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 )
@@ -179,9 +181,13 @@ func (s *Server) savedDestinationCommand(uid, utterance string) (Object, bool, e
 			return nil, true, problem(http.StatusForbidden, "FEATURE_NOT_AVAILABLE", "Sử dụng địa chỉ thường đến cần Premium")
 		}
 		query := str(item, "address")
-		payload := Object{"query": query, "destination": name}
+		// The client opens MapDirection through payload.url only, so a saved
+		// address must carry the same Google Maps URL the free-text route uses.
+		payload := Object{"query": query, "destination": name,
+			"url": "https://www.google.com/maps/search/?api=1&query=" + url.QueryEscape(query)}
 		if lat, hasLat := item["lat"].(float64); hasLat {
 			if lon, hasLon := item["lon"].(float64); hasLon {
+				payload["url"] = "https://www.google.com/maps/search/?api=1&query=" + url.QueryEscape(fmt.Sprintf("%f,%f", lat, lon))
 				payload["address"] = Object{"lat": lat, "lon": lon, "name": name, "fullAddress": query}
 			}
 		}
